@@ -1,0 +1,41 @@
+diff --git a/tests/ftpserver.pl b/tests/ftpserver.pl
+--- a/tests/ftpserver.pl
++++ b/tests/ftpserver.pl
+@@ -1866,6 +1866,14 @@
+
+     sendcontrol "+OK Listing starts\r\n";
+
++    # Keep one append handle for a multi-line response. Flush each entry.
++    local $serverhelp::logfh;
++    if(@data > 1 && open(my $fh, ">>", $logfile)) {
++        my $prev = select($fh);
++        $| = 1;
++        select($prev);
++        $serverhelp::logfh = $fh;
++    }
+     for my $d (@data) {
+         sendcontrol $d;
+     }
+diff --git a/tests/serverhelp.pm b/tests/serverhelp.pm
+--- a/tests/serverhelp.pm
++++ b/tests/serverhelp.pm
+@@ -65,6 +65,7 @@
+     );
+
+ our $logfile;  # server log filename, for logmsg
++our $logfh;    # optional handle scoped to one response
+
+ #***************************************************************************
+ # For convenience, test harness uses 'https' literal as values for 'proto'
+@@ -81,7 +82,10 @@
+     # we see warnings on Windows run that $logfile is used uninitialized
+     # TODO: not found yet where this comes from
+     $logfile = "serverhelp_uninitialized.log" if(!$logfile);
+-    if(open(my $logfilefh, ">>", $logfile)) {
++    if($logfh) {
++        print $logfh $now, @_;
++    }
++    elsif(open(my $logfilefh, ">>", $logfile)) {
+         print $logfilefh $now;
+         print $logfilefh @_;
+         close($logfilefh);

@@ -90,3 +90,11 @@ and y27kd3er6d0jdyoq. The compiler and Windows versions still differ.
 * 'omissions' keeps the December build fixed and rotates the reference,
   four exclusions and seven exclusions through three blocks on one VM.
   Those exclusions are only for replicating the historical measurements.
+
+The 'pop3' profile measures test 993 and checks all 1000 timestamped LIST
+log entries with and without a scoped append handle. It also runs the POP3
+group on both toolchains. The 'matched' profile uses the four-exclusion
+selection from AppVeyor job 8p95r0g332isexl0 (1675 tests). It crosses that
+log change with the short sockfilt wait in one build of cbc91237. Neither
+profile uses the optional signal instrumentation. In these profiles 'list'
+means just the log change and 'both' means the log and pipe changes.

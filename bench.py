@@ -233,6 +233,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile in ('pop3', 'matched'):
+        from listing import compare
+        return compare(sys.modules[__name__], profile, ref, order, mask)
     if profile in ('coverage', 'omissions'):
         from selection import compare
         return compare(sys.modules[__name__], profile, ref, order, mask)
