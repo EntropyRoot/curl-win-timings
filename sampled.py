@@ -85,3 +85,34 @@ def compare(bench, ref, order, mask):
             if [bench.sha(p) for p in harness] != original:
                 raise ValueError('Harness did not round trip')
     return int(not success)
+
+
+def remaining(bench, ref, order, mask):
+    """Trace FTP helper shutdown in the reference and seven-exclusion sets."""
+    if ref != 'run5':
+        raise ValueError('Use run5 to reproduce the two AppVeyor selections')
+    base = Path.cwd()
+    tools = base / 'tools'
+    compatible.stage(base / 'packages', tools)
+    work = base / 'msys'
+    work.mkdir()
+    os.chdir(work)
+    bench.prepare(bench.REVS[ref], 'compatible', toolchain=(tools, 'msys', 'vs'))
+    block = [('full', 'base'), ('seven', 'base'), ('seven', 'wait'), ('full', 'wait')]
+    if order == 'ba':
+        block.reverse()
+    success = True
+    for i, (group, op) in enumerate(block + block[::-1]):
+        label = f'{i:02d}-j10-{op}-{group}'
+        args = selection.STANDARD + (selection.SEVEN if group == 'seven' else '')
+        print('Slot', label, flush=True)
+        with watch(bench.REPORT / (label + '.cpu.txt'), work / 'src/b/tests'):
+            if not bench.run(label, 'compatible', 10, mask, op, None,
+                             tools / 'msys/usr/bin/bash.exe', args, '-r'):
+                success = False
+        count = selection.COUNTS[group]
+        text = (bench.REPORT / (label + '.log')).read_text(encoding='utf8')
+        if f'{count} tests out of {count} reported OK' not in text:
+            print('Unexpected test count', label, count, flush=True)
+            success = False
+    return int(not success)

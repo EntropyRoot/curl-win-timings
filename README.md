@@ -112,3 +112,9 @@ name/PID and CPU seconds. With default options unrelated names are grouped
 as 'other' with a PID. The pipe column uses the worker PID files as hints.
 A process which starts and exits between snapshots can be missed entirely.
 The CSV from the job wrapper provides a second, lifetime-based measurement.
+
+The 'remaining' profile uses the same observers in every slot. On run5 it
+crosses the reference and seven-exclusion sets with the two server builds.
+Check the POST rows for 1086, 1501 and 2330. All three request FTP server
+shutdown in both selections. Compare the individual KILL and TERM calls
+with the time spent waiting for the log lock.

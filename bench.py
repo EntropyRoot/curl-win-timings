@@ -235,6 +235,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile == 'remaining':
+        from sampled import remaining
+        return remaining(sys.modules[__name__], ref, order, mask)
     if profile == 'sampled':
         from sampled import compare
         return compare(sys.modules[__name__], ref, order, mask)
