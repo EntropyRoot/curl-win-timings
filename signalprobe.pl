@@ -12,9 +12,10 @@ if(!$child) {
     if($type eq 'native') {
         exec $native, 'child' or die "child exec failed: $!";
     }
+    Time::HiRes::sleep(0.2);
     print "ready\n";
-    sleep 180;
-    exit 1;
+    sleep 20;
+    exit 23;
 }
 $signal = $signal eq 'zero' ? 0 : uc($signal);
 die "go" unless defined <STDIN>;
@@ -25,4 +26,6 @@ printf "done %.9f %d\n", $elapsed, $result;
 die "ack" unless defined <STDIN>;
 kill('TERM', $child) if(!$signal);
 my $wait = waitpid($child, 0);
+my $status = $?;
 die "unexpected result" unless $wait == $child && $result;
+print "reaped $status\n";

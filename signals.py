@@ -85,9 +85,15 @@ def measure(cmd):
         outer = time.perf_counter() - t
         p.stdin.write(b'\n')
         p.stdin.flush()
-        if p.wait(timeout=190) or len(result) != 3 or result[::2] != [b'done', b'1']:
+        if p.wait(timeout=35) or len(result) != 3 or result[::2] != [b'done', b'1']:
             raise RuntimeError((cmd, result))
-        return float(result[1]), outer
+        line = p.stdout.readline().split()
+        status = None
+        if len(cmd) > 2:
+            if len(line) != 2 or line[0] != b'reaped':
+                raise RuntimeError('missing exit status')
+            status = int(line[1])
+        return float(result[1]), outer, status
 
 
 def compare(report, git, root, mask, reverse):
@@ -122,17 +128,23 @@ def compare(report, git, root, mask, reverse):
                         pong = ping(procs[0]) if procs else None
                         values = {}
                         for name, op, cmd in cases[::step]:
-                            dt, outer = measure(cmd)
+                            start = time.perf_counter()
+                            dt, outer, status = measure(cmd)
+                            life = time.perf_counter() - start
                             if any(p.poll() is not None for p in procs):
                                 raise RuntimeError('helper exited')
+                            valid = status != (23 << 8) and life < 20
                             row = dict(mask=affinity, block=rnd, binary=binary,
                                        count=count, runtime=name, operation=op,
-                                       elapsed=dt, outer=outer, cores=load, ping=pong)
+                                       elapsed=dt, outer=outer, cores=load, ping=pong,
+                                       status=status, whole=life, valid=int(valid))
                             if not f.tell():
                                 writer = csv.DictWriter(f, fieldnames=list(row))
                                 writer.writeheader()
                             writer.writerow(row)
                             f.flush()
+                            if not valid:
+                                print('Child timeout', label, name, op, status, life, flush=True)
                             if op in ('native-term', '10000'):
-                                values[name] = round(dt * 1000, 4)
+                                values[name] = round(dt * 1000, 4) if valid else None
                         print('ms', label, values, 'cores', round(load, 4), flush=True)

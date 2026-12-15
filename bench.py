@@ -61,11 +61,12 @@ def prepare(rev, profile):
             raise RuntimeError('git archive failed')
     if profile == 'stops':
         apply('runner-timing.patch')
-    if profile == 'cohort':
+    if profile in ('cohort', 'runtime'):
         apply('signal-timing.patch')
     patch = {'suite': 'sockfilt.patch', 'pipe': 'idle-wait.patch',
              'pipe-vc': 'idle-wait.patch', 'cohort': 'idle-wait.patch',
-             'signals': 'idle-wait.patch'}.get(profile)
+             'signals': 'idle-wait.patch', 'runtime': 'idle-wait.patch',
+             'affinity': 'idle-wait.patch'}.get(profile)
     args = [str(ROOT / 'build.cmd'), profile]
     if patch:
         args.append(patch)
@@ -80,10 +81,10 @@ def prepare(rev, profile):
         f.write('#!/bin/sh\nexec ' + shlex.quote(interp) + ' "$@"\n')
 
 
-def run(label, profile, jobs, mask, op, vc):
+def run(label, profile, jobs, mask, op, vc, bash=BASH):
     b = Path('src/b')
     server = b / 'tests/server/servers.exe'
-    if profile in ('suite', 'pipe', 'pipe-vc', 'cohort'):
+    if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
@@ -98,7 +99,7 @@ def run(label, profile, jobs, mask, op, vc):
     for key in ['APPVEYOR_API_URL', 'CURL_DIRSUFFIX', 'CURL_TEST_MIN']:
         env.pop(key, None)
     cmd = [str(Path('jobwatch.exe').resolve()), mask, str(REPORT / (label + '.csv')),
-           str(BASH), '--noprofile', '--norc', '-c',
+           str(bash), '--noprofile', '--norc', '-c',
            'export PATH="$PWD/../lib:/usr/bin:$PATH"; time perl ../../tests/runtests.pl "$@"',
            'test', *args]
     header = f'RUN {label} {" ".join(args)}\n'
@@ -149,6 +150,45 @@ def cohort(ref, order, mask):
     return int(not success)
 
 
+def runtime(order, mask):
+    from runtimes import stage
+    select = stage(Path('gfw'), GIT)
+    first, second = ('old', 'new') if order == 'ab' else ('new', 'old')
+    block = [(first, 'base'), (second, 'base'), (second, 'wait'), (first, 'wait')]
+    success = True
+    for i, (version, op) in enumerate(block + block[::-1]):
+        with select(version) as root:
+            label = f'{i:02d}-j10-{op}-{version}'
+            if not run(label, 'runtime', 10, mask, op, None, root / 'bin/bash.exe'):
+                success = False
+    return int(not success)
+
+
+def affinity(order, vc):
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Relation(c.Structure):
+        _fields_ = [('mask', c.c_size_t), ('relation', c.c_int),
+                    ('u', c.c_uint64 * 2)]
+
+    info = c.windll.kernel32.GetLogicalProcessorInformation
+    size = w.DWORD()
+    info(None, c.byref(size))
+    rows = (Relation * (size.value // c.sizeof(Relation)))()
+    if not info(c.byref(rows), c.byref(size)):
+        raise c.WinError()
+    print('Core masks', [r.mask for r in rows if r.relation == 0], flush=True)
+    a, b = ('base', 'wait') if order == 'ab' else ('wait', 'base')
+    block = [('3', a), ('3', b), ('5', b), ('5', a), ('0', a), ('0', b)]
+    success = True
+    for i, (mask, op) in enumerate(block + block[::-1]):
+        label = f'{i:02d}-j10-{op}-{mask}'
+        if not run(label, 'affinity', 10, mask, op, vc):
+            success = False
+    return int(not success)
+
+
 def main(profile, ref, order, mask):
     if mask not in ('0', '3', '5') or order not in ('ab', 'ba'):
         raise ValueError('Invalid parameters')
@@ -157,12 +197,16 @@ def main(profile, ref, order, mask):
     print(profile, REVS[ref], order, mask, flush=True)
     if profile == 'cohort':
         return cohort(ref, order, mask)
-    vc = verification_client() if profile == 'pipe-vc' else None
+    vc = verification_client() if profile in ('pipe-vc', 'affinity') else None
     prepare(REVS[ref], profile)
     if profile == 'signals':
         from signals import compare
         compare(REPORT, GIT, ROOT, mask, order == 'ba')
         return 0
+    if profile == 'runtime':
+        return runtime(order, mask)
+    if profile == 'affinity':
+        return affinity(order, vc)
     if profile == 'stops':
         plan = [(n, op) for n in (10, 1) for op in ['base', 'alias', 'alias', 'base'] * 2]
     elif profile == 'focus':

@@ -30,6 +30,16 @@ binary is swapped in the pipe experiments.
   different distribution. The workflow checks the published SHA-256
   before extracting the portable archive in a temporary directory.
   Idle server processes answer PING before each batch and exit via QUIT.
+  The child signals readiness after 200 ms. An exit via its own 20 second
+  sleep is recorded as invalid, even if the caller reported success.
+* `runtime` crosses MSYS 3.6.7-4 and 3.6.12-1 with stock and patched
+  servers. Only the MSYS DLL changes in a disposable copy of Git for
+  Windows 2.54.0. The Perl 5.42.2 binary and modules stay fixed. This is a
+  diagnostic experiment. Both variants get the POST instrumentation.
+* `affinity` fixes the build and VM and varies the processor mask between
+  3, 5 and unrestricted. This profile overrides the selected mask, prints
+  the logical processor masks grouped by core and uses the same server
+  verification client as the pipe-vc profile.
 
 `base` keeps the original PID handling. `alias` filters a native PID only
 if it maps to a Cygwin child already in the same shutdown request.

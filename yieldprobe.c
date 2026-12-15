@@ -14,10 +14,12 @@ int main(int argc, char **argv)
   if(argc != 2)
     return 2;
   if(!strcmp(argv[1], "child")) {
+    /* Allow the MSYS exec stub to finish switching to its native child. */
+    Sleep(200);
     puts("ready");
     fflush(stdout);
-    Sleep(180000);
-    return 1;
+    Sleep(20000);
+    return 23;
   }
   n = strtoul(argv[1], NULL, 10);
   if(n > 10000)
