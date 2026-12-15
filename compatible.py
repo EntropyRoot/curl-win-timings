@@ -56,12 +56,12 @@ def stage(cache, base):
         sp.run([name / 'mingw64/bin/curl.exe', '-V'], check=True)
 
 
-def build(base, dist, generator):
+def build(base, dist, generator, variant=''):
     env = os.environ.copy()
     if generator not in ('vs', 'ninja'):
         raise ValueError(generator)
     sp.run([ROOT / 'compatible.cmd', base / CMAKE / 'bin/cmake.exe',
-            base / dist / 'usr/bin', generator], env=env, check=True)
+            base / dist / 'usr/bin', generator, variant], env=env, check=True)
     perl = (base / dist / 'usr/bin/perl.exe').as_posix()
     cache = Path('src/b/CMakeCache.txt').read_text(encoding='utf8')
     entry = 'PERL_EXECUTABLE:FILEPATH=' + perl

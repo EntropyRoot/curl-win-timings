@@ -98,3 +98,17 @@ selection from AppVeyor job 8p95r0g332isexl0 (1675 tests). It crosses that
 log change with the short sockfilt wait in one build of cbc91237. Neither
 profile uses the optional signal instrumentation. In these profiles 'list'
 means just the log change and 'both' means the log and pipe changes.
+
+The 'sampled' profile takes five-second CPU deltas using Windows PowerShell.
+It runs the same five conditions in both orders on one VM. 'plain' uses the
+stock harness. 'probe' adds the signal timings. 'base', 'wait' and 'grace'
+keep those timings and also start the CPU observer. They select the stock
+server, the short empty-pipe wait and the wait after 50 ms respectively.
+The run5 selection repeats the matched workload. dec15b uses 3968b286 with
+the separate verification client and the default test selection.
+
+CPU values are seconds in each sample interval. The top ten entries show
+name/PID and CPU seconds. With default options unrelated names are grouped
+as 'other' with a PID. The pipe column uses the worker PID files as hints.
+A process which starts and exits between snapshots can be missed entirely.
+The CSV from the job wrapper provides a second, lifetime-based measurement.

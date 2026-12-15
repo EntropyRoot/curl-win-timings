@@ -18,6 +18,7 @@ REVS = {
     'parent': '9ff6b22f58d96c69607faf100070fe20edd254bb',
     'run5': 'cbc912377dd492af7944a213e386b2bfc3c34ee5',
     'dec15': 'ad5684184e024b519e909dd9e89ca44505b10389',
+    'dec15b': '3968b286e4994f682c0d51436775f778b4814e51',
 }
 STOPS = '1 29 1086 1238 1273 1475 1523 2330'
 FOCUS = '--min=1600 !1238 !1475 !250 !251'
@@ -118,7 +119,8 @@ def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None, report='-rf')
     cfg = 'Release' if profile == 'compatible' else ''
     server = b / 'tests/server' / cfg / 'servers.exe'
     if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity', 'compatible'):
-        shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
+        exe = 'wait.exe' if op in ('both', 'wait') else 'stock.exe'
+        shutil.copyfile('grace.exe' if op == 'grace' else exe, server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', report, '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
     selection = {'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600')
@@ -233,6 +235,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile == 'sampled':
+        from sampled import compare
+        return compare(sys.modules[__name__], ref, order, mask)
     if profile in ('pop3', 'matched'):
         from listing import compare
         return compare(sys.modules[__name__], profile, ref, order, mask)

@@ -23,3 +23,9 @@ git apply "%~dp0idle-wait.patch" || exit /b 1
 "%~1" --build b --config Release --parallel 2 --target testdeps || exit /b 1
 copy /y b\tests\server\Release\servers.exe ..\wait.exe || exit /b 1
 git apply -R "%~dp0idle-wait.patch" || exit /b 1
+if not "%~4"=="sampled" exit /b 0
+git apply --check "%~dp0grace.patch" || exit /b 1
+git apply "%~dp0grace.patch" || exit /b 1
+"%~1" --build b --config Release --parallel 2 --target servers || exit /b 1
+copy /y b\tests\server\Release\servers.exe ..\grace.exe || exit /b 1
+git apply -R "%~dp0grace.patch" || exit /b 1

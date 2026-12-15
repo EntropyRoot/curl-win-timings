@@ -1,0 +1,26 @@
+diff --git a/tests/server/sockfilt.c b/tests/server/sockfilt.c
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -413,6 +413,7 @@
+   INPUT_RECORD inputrecord;
+   LARGE_INTEGER size, pos;
+   DWORD type, length, ret;
++  DWORD started = GetTickCount();
+
+   /* retrieve handles from internal structure */
+   data = (struct select_ws_wait_data *)lpParameter;
+@@ -508,9 +509,12 @@
+       /* peek into the pipe and retrieve the amount of data available */
+       length = 0;
+       if(PeekNamedPipe(handle, NULL, 0, NULL, &length, NULL)) {
+-        /* if there is no data available, sleep and continue waiting */
+         if(length == 0) {
+-          SleepEx(0, FALSE);
++          /* Keep short command exchanges responsive. */
++          if(GetTickCount() - started < 50)
++            SleepEx(0, FALSE);
++          else if(WaitForSingleObjectEx(handles[0], 1, FALSE) != WAIT_TIMEOUT)
++            break;
+           continue;
+         }
+         else {
