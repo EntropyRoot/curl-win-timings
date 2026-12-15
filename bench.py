@@ -15,6 +15,7 @@ GIT = Path(r'C:\Program Files\Git')
 BASH = GIT / 'bin/bash.exe'
 REPORT = ROOT / 'results'
 REVS = {
+    'parent': '9ff6b22f58d96c69607faf100070fe20edd254bb',
     'run5': 'cbc912377dd492af7944a213e386b2bfc3c34ee5',
     'dec15': 'ad5684184e024b519e909dd9e89ca44505b10389',
 }
@@ -46,8 +47,13 @@ def prepare(rev, profile):
             raise RuntimeError('git archive failed')
     if profile == 'stops':
         apply('runner-timing.patch')
-    sp.run([str(ROOT / 'build.cmd'), profile], check=True)
-    if profile == 'suite' and sha(Path('stock.exe')) == sha(Path('wait.exe')):
+    patch = {'suite': 'sockfilt.patch', 'pipe': 'idle-wait.patch',
+             'pipe-vc': 'idle-wait.patch'}.get(profile)
+    args = [str(ROOT / 'build.cmd'), profile]
+    if patch:
+        args.append(patch)
+    sp.run(args, check=True)
+    if patch and sha(Path('stock.exe')) == sha(Path('wait.exe')):
         raise RuntimeError('Expected different server binaries')
     # The native Windows interpreter may have only a python.exe entry point.
     interp = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-u', sys.executable],
@@ -60,11 +66,17 @@ def prepare(rev, profile):
 def run(label, profile, jobs, mask, op):
     b = Path('src/b')
     server = b / 'tests/server/servers.exe'
-    if profile == 'suite':
+    if profile in ('suite', 'pipe', 'pipe-vc'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
-    args.extend({'stops': STOPS, 'focus': FOCUS, 'suite': '--min=1600'}[profile].split())
+    args.extend({'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600').split())
+    if profile == 'pipe-vc':
+        vc = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-ms',
+                              GIT / 'mingw64/bin/curl.exe'], text=True).strip()
+        if not Path(vc).is_file() or ' ' in vc:
+            raise RuntimeError('Need a short path to Git for Windows curl')
+        args.extend(['-vc', vc])
     env = os.environ.copy()
     env['CURL_TEST_NO_TASKKILL'] = '1'
     env['PATH'] = str(Path('shim').resolve()) + os.pathsep + env['PATH']
@@ -112,10 +124,15 @@ def main(profile, ref, order, mask):
         plan = [(10, op) for op in ['base', 'alias', 'alias', 'base']]
     elif profile == 'suite':
         plan = [(10, op) for op in ['base', 'alias', 'both', 'wait']]
+    elif profile in ('pipe', 'pipe-vc'):
+        order8 = ['base', 'wait', 'wait', 'base', 'wait', 'base', 'base', 'wait']
+        plan = [(10, op) for op in order8]
     else:
         raise ValueError(profile)
     if order == 'ba':
         swap = {'base': 'alias', 'alias': 'base', 'both': 'wait', 'wait': 'both'}
+        if profile in ('pipe', 'pipe-vc'):
+            swap = {'base': 'wait', 'wait': 'base'}
         plan = [(n, swap[op]) for n, op in plan]
     source = Path('src/tests/processhelp.pm')
     baseline = sha(source)

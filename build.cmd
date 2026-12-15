@@ -14,10 +14,10 @@ cmake --build b --parallel 2 || exit /b 1
 cmake --build b --parallel 2 --target testdeps || exit /b 1
 set "PATH=%CD%\b\lib;%PATH%"
 b\src\curl.exe -V || exit /b 1
-if NOT "%~1"=="suite" exit /b 0
+if "%~2"=="" exit /b 0
 copy /y b\tests\server\servers.exe ..\stock.exe || exit /b 1
-git apply --check "%~dp0sockfilt.patch" || exit /b 1
-git apply "%~dp0sockfilt.patch" || exit /b 1
+git apply --check "%~dp0%~2" || exit /b 1
+git apply "%~dp0%~2" || exit /b 1
 cmake --build b --parallel 2 --target testdeps || exit /b 1
 copy /y b\tests\server\servers.exe ..\wait.exe || exit /b 1
-git apply -R "%~dp0sockfilt.patch" || exit /b 1
+git apply -R "%~dp0%~2" || exit /b 1

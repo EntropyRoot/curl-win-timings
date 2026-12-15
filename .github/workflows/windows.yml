@@ -5,11 +5,11 @@ on:
     inputs:
       profile:
         type: choice
-        options: [stops, focus, suite]
+        options: [stops, focus, suite, pipe, pipe-vc]
         default: stops
       revision:
         type: choice
-        options: [run5, dec15]
+        options: [run5, dec15, parent]
         default: run5
       order:
         type: choice

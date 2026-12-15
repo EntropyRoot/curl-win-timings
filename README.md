@@ -4,7 +4,7 @@ Small, manually dispatched experiments on Git for Windows Perl and an x86
 MSVC Release build of [curl](https://github.com/curl/curl). Each job checks
 out a fixed curl commit outside this repository. All comparisons within
 that job share the same VM, build directory, binaries and seed (258975)
-except for the indicated server binary swap in the suite profile.
+except for the indicated server binary swap in the suite and pipe profiles.
 
 * `stops` runs eight tests, four times per variant at each of -j10 and -j1.
   Both variants count external tasklist calls and separate server shutdown
@@ -12,12 +12,16 @@ except for the indicated server binary swap in the suite profile.
 * `focus` repeats the VS2012 selection with tests 1238, 1475, 250 and 251
   excluded on both sides. The hosted runner has a newer Windows and MSVC.
 * `suite` uses the usual exclusions and crosses two independent changes.
+* `pipe` and `pipe-vc` isolate a smaller change in the empty pipe branch
+  with stock PID handling. Eight runs alternate in ABBA BAAB order or its
+  complement. Only `pipe-vc` uses Git for Windows curl for server checks.
 
 `base` keeps the original PID handling. `alias` filters a native PID only
 if it maps to a Cygwin child already in the same shutdown request.
 `wait` tests an interruptible one-millisecond wait between pipe probes in
-sockfilt. `both` enables both changes. These are experiments. For each
-profile, choosing `ba` swaps the PID variants in the sequence.
+sockfilt. `both` enables both changes. These are experiments. In the stops,
+focus and suite profiles, choosing `ba` swaps PID variants. In the pipe
+profiles it swaps server binaries instead.
 
 The mask is a Windows process affinity mask. Zero leaves the job unrestricted.
 The job wrapper measures CPU time of the test process and its descendants.
