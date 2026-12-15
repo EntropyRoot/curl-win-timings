@@ -22,6 +22,14 @@ binary is swapped in the pipe experiments.
   which tests actually ran. Both revisions get the same POST diagnostics.
   Each signals entry gives the method, PID, return value and seconds spent
   inside Perl's kill call. Both server binaries are tested twice per build.
+* `signals` measures a single Perl signal to a new sleeping child. This
+  uses one logical processor then the selected non-zero mask. It compares
+  the installed Perl and a Perl from Git for Windows 2.23.0 on the same
+  machine. That release has msys2-runtime 3.0.7-3 and Perl 5.26.2. Its
+  runtime is close in age to the one in the AppVeyor logs. It is a
+  different distribution. The workflow checks the published SHA-256
+  before extracting the portable archive in a temporary directory.
+  Idle server processes answer PING before each batch and exit via QUIT.
 
 `base` keeps the original PID handling. `alias` filters a native PID only
 if it maps to a Cygwin child already in the same shutdown request.

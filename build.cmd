@@ -4,6 +4,9 @@ for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio
 call "%VSROOT%\VC\Auxiliary\Build\vcvarsall.bat" x64_x86 || exit /b 1
 set "PATH=%PATH%;C:\Program Files\Git\usr\bin"
 cl.exe /nologo /W4 /O2 "%~dp0jobwatch.c" || exit /b 1
+if "%~1"=="signals" (
+  cl.exe /nologo /W4 /O2 "%~dp0yieldprobe.c" || exit /b 1
+)
 cd src || exit /b 1
 cmake -G Ninja -S . -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_UNITY_BUILD=ON ^
  -DCURL_DISABLE_HTTPSIG=OFF -DCURL_DROP_UNUSED=ON -DCURL_STATIC_CRT=ON ^

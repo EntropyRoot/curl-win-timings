@@ -64,7 +64,8 @@ def prepare(rev, profile):
     if profile == 'cohort':
         apply('signal-timing.patch')
     patch = {'suite': 'sockfilt.patch', 'pipe': 'idle-wait.patch',
-             'pipe-vc': 'idle-wait.patch', 'cohort': 'idle-wait.patch'}.get(profile)
+             'pipe-vc': 'idle-wait.patch', 'cohort': 'idle-wait.patch',
+             'signals': 'idle-wait.patch'}.get(profile)
     args = [str(ROOT / 'build.cmd'), profile]
     if patch:
         args.append(patch)
@@ -158,6 +159,10 @@ def main(profile, ref, order, mask):
         return cohort(ref, order, mask)
     vc = verification_client() if profile == 'pipe-vc' else None
     prepare(REVS[ref], profile)
+    if profile == 'signals':
+        from signals import compare
+        compare(REPORT, GIT, ROOT, mask, order == 'ba')
+        return 0
     if profile == 'stops':
         plan = [(n, op) for n in (10, 1) for op in ['base', 'alias', 'alias', 'base'] * 2]
     elif profile == 'focus':
