@@ -5,7 +5,7 @@ on:
     inputs:
       profile:
         type: choice
-        options: [stops, focus, suite, pipe, pipe-vc]
+        options: [stops, focus, suite, pipe, pipe-vc, cohort]
         default: stops
       revision:
         type: choice

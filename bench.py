@@ -61,8 +61,10 @@ def prepare(rev, profile):
             raise RuntimeError('git archive failed')
     if profile == 'stops':
         apply('runner-timing.patch')
+    if profile == 'cohort':
+        apply('signal-timing.patch')
     patch = {'suite': 'sockfilt.patch', 'pipe': 'idle-wait.patch',
-             'pipe-vc': 'idle-wait.patch'}.get(profile)
+             'pipe-vc': 'idle-wait.patch', 'cohort': 'idle-wait.patch'}.get(profile)
     args = [str(ROOT / 'build.cmd'), profile]
     if patch:
         args.append(patch)
@@ -80,11 +82,13 @@ def prepare(rev, profile):
 def run(label, profile, jobs, mask, op, vc):
     b = Path('src/b')
     server = b / 'tests/server/servers.exe'
-    if profile in ('suite', 'pipe', 'pipe-vc'):
+    if profile in ('suite', 'pipe', 'pipe-vc', 'cohort'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
     args.extend({'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600').split())
+    if profile == 'cohort':
+        args.extend((ROOT / 'cohort.txt').read_text().split())
     if vc:
         args.extend(['-vc', vc])
     env = os.environ.copy()
@@ -121,12 +125,37 @@ def run(label, profile, jobs, mask, op, vc):
              'reported OK: 100%' in s))
 
 
+def cohort(ref, order, mask):
+    if ref == 'parent':
+        raise ValueError('Choose a revision to compare with parent')
+    base = Path.cwd()
+    for name in ('parent', ref):
+        directory = base / name
+        directory.mkdir()
+        os.chdir(directory)
+        print('Building', name, REVS[name], flush=True)
+        prepare(REVS[name], 'cohort')
+    # Each combination appears twice at positions equidistant from the centre.
+    # Reverse both load order and the first revision for the second job.
+    a, b = ('parent', ref) if order == 'ab' else (ref, 'parent')
+    x, y = ('base', 'wait') if order == 'ab' else ('wait', 'base')
+    block = [(a, x), (b, y), (b, x), (a, y)]
+    success = True
+    for i, (name, op) in enumerate(block + block[::-1]):
+        os.chdir(base / name)
+        if not run(f'{i:02d}-j10-{op}-{name}', 'cohort', 10, mask, op, None):
+            success = False
+    return int(not success)
+
+
 def main(profile, ref, order, mask):
     if mask not in ('0', '3', '5') or order not in ('ab', 'ba'):
         raise ValueError('Invalid parameters')
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile == 'cohort':
+        return cohort(ref, order, mask)
     vc = verification_client() if profile == 'pipe-vc' else None
     prepare(REVS[ref], profile)
     if profile == 'stops':

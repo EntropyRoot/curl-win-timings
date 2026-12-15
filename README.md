@@ -2,9 +2,9 @@
 
 Small, manually dispatched experiments on Git for Windows Perl and an x86
 MSVC Release build of [curl](https://github.com/curl/curl). Each job checks
-out a fixed curl commit outside this repository. All comparisons within
-that job share the same VM, build directory, binaries and seed (258975)
-except for the indicated server binary swap in the suite and pipe profiles.
+out fixed curl revisions outside this repository. A comparison uses the
+same VM and seed (258975). Each revision is built once. Only the server
+binary is swapped in the pipe experiments.
 
 * `stops` runs eight tests, four times per variant at each of -j10 and -j1.
   Both variants count external tasklist calls and separate server shutdown
@@ -15,6 +15,13 @@ except for the indicated server binary swap in the suite and pipe profiles.
 * `pipe` and `pipe-vc` isolate a smaller change in the empty pipe branch
   with stock PID handling. Eight runs alternate in ABBA BAAB order or its
   complement. Only `pipe-vc` uses Git for Windows curl for server checks.
+* `cohort` runs the selected revision and the parent of 123c11cb on one VM.
+  The 1625 test IDs in cohort.txt were present in both periods of the
+  AppVeyor VS2012 sample. This controls which tests are requested, while
+  keeping each revision's own test definitions, tools and runner. Check
+  which tests actually ran. Both revisions get the same POST diagnostics.
+  Each signals entry gives the method, PID, return value and seconds spent
+  inside Perl's kill call. Both server binaries are tested twice per build.
 
 `base` keeps the original PID handling. `alias` filters a native PID only
 if it maps to a Cygwin child already in the same shutdown request.

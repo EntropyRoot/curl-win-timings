@@ -1,0 +1,78 @@
+diff --git a/tests/processhelp.pm b/tests/processhelp.pm
+--- a/tests/processhelp.pm
++++ b/tests/processhelp.pm
+@@ -34,6 +34,7 @@
+     );
+ 
+ my $has_win32_process;
++our ($tasklist_count, $tasklist_time, @signals);
+ 
+ BEGIN {
+     use base qw(Exporter);
+@@ -138,7 +139,12 @@
+                 else {
+                     my $filter = "PID eq $pid";
+                     # https://ss64.com/nt/tasklist.html
++                    my $start = Time::HiRes::time();
+                     my $result = qx(tasklist -fi \"$filter\" 2>$dev_null);
++                    if(defined $tasklist_count) {
++                        ++$tasklist_count;
++                        $tasklist_time += Time::HiRes::time() - $start;
++                    }
+                     if(index($result, $pid) != -1) {
+                         return -$pid;
+                     }
+@@ -216,7 +222,13 @@
+         }
+ 
+         # signal the process to terminate
+-        kill($method, $pid);
++        my $start = Time::HiRes::time();
++        my $sent = kill($method, $pid);
++        if(defined $tasklist_count) {
++            push @signals, sprintf("%s/%d/%d/%.6f", $method, $pid, $sent,
++                                   Time::HiRes::time() - $start);
++        }
++        return $sent;
+     }
+ }
+ 
+diff --git a/tests/runner.pm b/tests/runner.pm
+--- a/tests/runner.pm
++++ b/tests/runner.pm
+@@ -1204,6 +1204,10 @@
+ 
+     Time::HiRes::sleep($postcommanddelay) if($postcommanddelay);
+ 
++    local @processhelp::signals;
++    local $processhelp::tasklist_count = 0;
++    local $processhelp::tasklist_time = 0;
++    my $stopstart = Time::HiRes::time();
+     my @killtestservers = getpart("client", "killserver");
+     if(@killtestservers) {
+         foreach my $server (@killtestservers) {
+@@ -1215,14 +1219,22 @@
+         }
+     }
+ 
++    my $lockstart = Time::HiRes::time();
+     # wait for any servers left running to release their locks
+     waitlockunlock($serverlogslocktimeout);
+ 
+     # timestamp removal of server logs advisor read lock
+     $$testtimings{"timesrvrlog"} = Time::HiRes::time();
+ 
+-    # test definition might instruct to stop some servers
+-    # stop also all servers relative to the given one
++    if(@killtestservers || $$testtimings{"timesrvrlog"} - $lockstart > 1) {
++        logmsg sprintf("POST test=%d pid=%d before=%.3f stop=%.3f lock=%.3f " .
++                       "tasklist_n=%d tasklist_s=%.3f signals=%s\n", $testnum, $$,
++                       $stopstart - $$testtimings{"timetoolend"},
++                       $lockstart - $stopstart,
++                       $$testtimings{"timesrvrlog"} - $lockstart,
++                       $processhelp::tasklist_count, $processhelp::tasklist_time,
++                       join(",", @processhelp::signals));
++    }
+ 
+     return 0;
+ }
