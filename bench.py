@@ -47,7 +47,7 @@ def apply(patch, reverse=False):
     sp.run([*cmd, ROOT / patch], cwd='src', check=True)
 
 
-def prepare(rev, profile):
+def prepare(rev, profile, toolchain=None):
     sp.run(['git', 'init', '--bare', 'curl.git'], check=True)
     git = ['git', '-C', 'curl.git']
     sp.run([*git, 'fetch', '--no-tags', '--depth=1',
@@ -61,7 +61,7 @@ def prepare(rev, profile):
             raise RuntimeError('git archive failed')
     if profile == 'stops':
         apply('runner-timing.patch')
-    if profile in ('cohort', 'runtime'):
+    if profile in ('cohort', 'runtime', 'compatible'):
         apply('signal-timing.patch')
     patch = {'suite': 'sockfilt.patch', 'pipe': 'idle-wait.patch',
              'pipe-vc': 'idle-wait.patch', 'cohort': 'idle-wait.patch',
@@ -70,13 +70,22 @@ def prepare(rev, profile):
     args = [str(ROOT / 'build.cmd'), profile]
     if patch:
         args.append(patch)
-    sp.run(args, check=True)
-    if patch and sha(Path('stock.exe')) == sha(Path('wait.exe')):
+    if toolchain:
+        from compatible import build
+        build(*toolchain)
+    else:
+        sp.run(args, check=True)
+    if (patch or toolchain) and sha(Path('stock.exe')) == sha(Path('wait.exe')):
         raise RuntimeError('Expected different server binaries')
-    # The native Windows interpreter may have only a python.exe entry point.
-    interp = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-u', sys.executable],
-                             text=True).strip()
-    Path('shim').mkdir()
+
+
+def python_shim(bash):
+    # The two mount tables use different drive prefixes.
+    convert = bash.with_name('cygpath.exe')
+    if not convert.is_file():
+        convert = bash.parent.parent / 'usr/bin/cygpath.exe'
+    interp = sp.check_output([convert, '-u', sys.executable], text=True).strip()
+    Path('shim').mkdir(exist_ok=True)
     with open('shim/python3', 'w', newline='\n') as f:
         f.write('#!/bin/sh\nexec ' + shlex.quote(interp) + ' "$@"\n')
 
@@ -106,8 +115,9 @@ def redact(s):
 
 def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None):
     b = Path('src/b')
-    server = b / 'tests/server/servers.exe'
-    if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity'):
+    cfg = 'Release' if profile == 'compatible' else ''
+    server = b / 'tests/server' / cfg / 'servers.exe'
+    if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity', 'compatible'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
@@ -124,12 +134,18 @@ def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None):
     env['PATH'] = str(Path('shim').resolve()) + os.pathsep + env['PATH']
     for key in ['APPVEYOR_API_URL', 'CURL_DIRSUFFIX', 'CURL_TEST_MIN']:
         env.pop(key, None)
+    if cfg:
+        env['CURL_DIRSUFFIX'] = cfg
+    python_shim(bash)
+    sp.run([bash, '--noprofile', '--norc', '-c',
+            'export PATH="/usr/bin:$PATH"; python3 --version'], env=env, check=True)
+    libdir = '$PWD/../lib' + ('/' + cfg if cfg else '')
     cmd = [str(Path('jobwatch.exe').resolve()), mask, str(REPORT / (label + '.csv')),
            str(bash), '--noprofile', '--norc', '-c',
-           'export PATH="$PWD/../lib:/usr/bin:$PATH"; time perl ../../tests/runtests.pl "$@"',
+           f'export PATH="{libdir}:/usr/bin:$PATH"; time perl ../../tests/runtests.pl "$@"',
            'test', *args]
     header = f'RUN {label} {" ".join(args)}\n'
-    for binary in [server, b / 'lib/libcurl.dll', b / 'src/curl.exe',
+    for binary in [server, b / 'lib' / cfg / 'libcurl.dll', b / 'src' / cfg / 'curl.exe',
                    Path('src/tests/processhelp.pm')]:
         header += f'{binary.name} {sha(binary)}\n'
     print(header, flush=True)
@@ -144,7 +160,7 @@ def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None):
     with (REPORT / (label + '.csv')).open(newline='') as f:
         n = sum(r['name'].lower() == 'tasklist.exe' for r in csv.DictReader(f))
     print('TASKLIST', n, flush=True)
-    return (p.returncode == 0 and ' active=0 ' in s and
+    return (p.returncode == 0 and ' active=0 ' in s and 'SKIPPED: failed starting' not in s and
             ('8 tests out of 8 reported OK' in s if profile == 'stops' else
              'reported OK: 100%' in s))
 
@@ -217,6 +233,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile == 'compatible':
+        from compatible import compare
+        return compare(sys.modules[__name__], ref, order, mask)
     if profile.startswith('legacy'):
         from legacy import stage
         bash = stage(Path('packages'), Path('msys'))

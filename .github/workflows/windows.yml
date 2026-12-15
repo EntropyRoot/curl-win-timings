@@ -5,7 +5,7 @@ on:
     inputs:
       profile:
         type: choice
-        options: [stops, focus, suite, pipe, pipe-vc, cohort, signals, runtime, affinity, legacy, legacy-cohort, legacy-signals]
+        options: [stops, focus, suite, pipe, pipe-vc, cohort, signals, runtime, affinity, legacy, legacy-cohort, legacy-signals, compatible]
         default: stops
       revision:
         type: choice

@@ -48,6 +48,18 @@ binary is swapped in the pipe experiments.
 * `legacy-cohort` uses those same MSYS2 tools to run the fixed 1625 IDs
   across two revisions. `legacy-signals` uses them in place of Git for
   Windows 2.23.0 for the signal comparison.
+* `compatible` builds the same revision twice with CMake 3.21.7, the
+  VS 2022 Win32 generator and Release. Each build and its tests use a
+  matching Perl. One uses MSYS2 3.0.7-6 and Perl 5.30.0, the other uses
+  [Git for Windows 2.55.0(5)](https://gitforwindows.org/requirements.html)
+  with MSYS 3.6.10-1 and Perl 5.42.3. Both use the same verification
+  client. The test OS is Windows Server 2022. Use the `runtime` profile
+  to change just the DLL with a fixed interpreter and build.
+
+The Python launcher now uses the drive prefix from the test shell.
+In the first legacy runs the Python-based DICT and TELNET servers
+couldn't start because that shell mounted C: at /cygdrive/c. A failed
+server start now fails the benchmark even if all remaining tests pass.
 
 The 2019 packages are from the [GNU Octave cache](https://mxe-pkg-src.octave.org/).
 The package names and original x86_64 checksums come from
