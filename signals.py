@@ -96,8 +96,8 @@ def measure(cmd):
         return float(result[1]), outer, status
 
 
-def compare(report, git, root, mask, reverse):
-    perl = {'new': git / 'usr/bin/perl.exe', '2019': old_perl()}
+def compare(report, git, root, mask, reverse, legacy=None):
+    perl = {'new': git / 'usr/bin/perl.exe', '2019': legacy or old_perl()}
     shutil.copyfile(root / 'signalprobe.pl', 'signalprobe.pl')
     for name, exe in perl.items():
         print(name, flush=True)

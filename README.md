@@ -41,6 +41,20 @@ binary is swapped in the pipe experiments.
   the logical processor masks grouped by core and uses the same server
   verification client as the pipe-vc profile.
 
+* `legacy` runs four passes with MSYS2 runtime 3.0.7-6 and Perl 5.30.0-1.
+  With `run5` it uses the four exclusions from AppVeyor job 8p95r0g332isexl0.
+  Other revisions use the default selection. The compiler, runner OS and
+  machine differ from AppVeyor. The build still uses the installed Perl.
+* `legacy-cohort` uses those same MSYS2 tools to run the fixed 1625 IDs
+  across two revisions. `legacy-signals` uses them in place of Git for
+  Windows 2.23.0 for the signal comparison.
+
+The 2019 packages are from the [GNU Octave cache](https://mxe-pkg-src.octave.org/).
+The package names and original x86_64 checksums come from
+[MXE Octave](https://github.com/mmuetzel/mxe-octave/tree/c32aacd3596a0c478fb8d954a92ee00d79d21495/src).
+`legacy.txt` pins SHA-256 for each archive. The test uses a fresh temporary
+directory without running an installer or changing an installed toolchain.
+
 `base` keeps the original PID handling. `alias` filters a native PID only
 if it maps to a Cygwin child already in the same shutdown request.
 `wait` tests an interruptible one-millisecond wait between pipe probes in

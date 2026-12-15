@@ -81,20 +81,46 @@ def prepare(rev, profile):
         f.write('#!/bin/sh\nexec ' + shlex.quote(interp) + ' "$@"\n')
 
 
-def run(label, profile, jobs, mask, op, vc, bash=BASH):
+def redact(s):
+    # Different workers can write process diagnostics concurrently. Discard
+    # everything from the first heading to the last matching terminator.
+    start = 'Task info (via tasklist)'
+    end = 'taskkill disabled via CURL_TEST_NO_TASKKILL.\n'
+    depth = pos = 0
+    keep = []
+    for m in re.finditer(re.escape(start) + '|' + re.escape(end), s):
+        if not depth:
+            keep.append(s[pos:m.start()])
+        depth += 1 if m[0] == start else -1
+        if depth < 0:
+            raise RuntimeError('Unmatched process diagnostic')
+        pos = m.end()
+    if depth:
+        raise RuntimeError('Truncated process diagnostic')
+    keep.append(s[pos:])
+    result = ''.join(keep)
+    if 'before taskkill:' in result or 'CommandLine' in result:
+        raise RuntimeError('Incomplete process diagnostic')
+    return result
+
+
+def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None):
     b = Path('src/b')
     server = b / 'tests/server/servers.exe'
     if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
-    args.extend({'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600').split())
+    selection = {'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600')
+    args.extend((extra or selection).split())
     if profile == 'cohort':
         args.extend((ROOT / 'cohort.txt').read_text().split())
     if vc:
         args.extend(['-vc', vc])
     env = os.environ.copy()
     env['CURL_TEST_NO_TASKKILL'] = '1'
+    if bash.name == 'bash.exe' and bash.parent.parent.name == 'usr':
+        env['MSYSTEM'] = 'MSYS'
     env['PATH'] = str(Path('shim').resolve()) + os.pathsep + env['PATH']
     for key in ['APPVEYOR_API_URL', 'CURL_DIRSUFFIX', 'CURL_TEST_MIN']:
         env.pop(key, None)
@@ -110,11 +136,7 @@ def run(label, profile, jobs, mask, op, vc, bash=BASH):
     p = sp.run(cmd, cwd=b / 'tests', env=env, timeout=3650,
                stdout=sp.PIPE, stderr=sp.STDOUT)
     s = p.stdout.decode('utf8', errors='replace').replace('\r', '')
-    # Drop the Windows process tables the harness can print on a stale PID.
-    s = re.sub(r'Task info \(via tasklist\).*?taskkill disabled via CURL_TEST_NO_TASKKILL\.\n',
-               '', s, flags=re.S)
-    if 'before taskkill:' in s or 'CommandLine' in s:
-        raise RuntimeError('Incomplete process diagnostic')
+    s = redact(s)
     (REPORT / (label + '.log')).write_text(header + s, encoding='utf8')
     for line in s.splitlines():
         if line.startswith(('TESTDONE:', 'TESTFAIL:', 'Spent ', 'POST ', 'JOBWATCH ', 'real\t')):
@@ -127,7 +149,7 @@ def run(label, profile, jobs, mask, op, vc, bash=BASH):
              'reported OK: 100%' in s))
 
 
-def cohort(ref, order, mask):
+def cohort(ref, order, mask, bash=BASH):
     if ref == 'parent':
         raise ValueError('Choose a revision to compare with parent')
     base = Path.cwd()
@@ -145,7 +167,7 @@ def cohort(ref, order, mask):
     success = True
     for i, (name, op) in enumerate(block + block[::-1]):
         os.chdir(base / name)
-        if not run(f'{i:02d}-j10-{op}-{name}', 'cohort', 10, mask, op, None):
+        if not run(f'{i:02d}-j10-{op}-{name}', 'cohort', 10, mask, op, None, bash):
             success = False
     return int(not success)
 
@@ -195,6 +217,25 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile.startswith('legacy'):
+        from legacy import stage
+        bash = stage(Path('packages'), Path('msys'))
+        if profile == 'legacy-cohort':
+            return cohort(ref, order, mask, bash)
+        if profile == 'legacy-signals':
+            from signals import compare
+            prepare(REVS[ref], 'signals')
+            compare(REPORT, GIT, ROOT, mask, order == 'ba', bash.with_name('perl.exe'))
+            return 0
+        prepare(REVS[ref], 'runtime')
+        a, b = ('base', 'wait') if order == 'ab' else ('wait', 'base')
+        failed = False
+        for i, op in enumerate((a, b, b, a)):
+            extra = FOCUS if ref == 'run5' else None
+            label = f'{i:02d}-j10-{op}'
+            if not run(label, 'runtime', 10, mask, op, None, bash, extra):
+                failed = True
+        return int(failed)
     if profile == 'cohort':
         return cohort(ref, order, mask)
     vc = verification_client() if profile in ('pipe-vc', 'affinity') else None
