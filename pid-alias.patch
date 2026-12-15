@@ -1,0 +1,21 @@
+diff --git a/tests/processhelp.pm b/tests/processhelp.pm
+--- a/tests/processhelp.pm
++++ b/tests/processhelp.pm
+@@ -318,6 +318,17 @@
+     # Make 'requested' hold the non-duplicate pids from 'pidlist'.
+     @requested = split(' ', $pidlist);
+     return if(not @requested);
++
++    # A native server can have both a child PID and a pidfile PID.
++    # Drop the alias while it still maps to a listed child. After TERM,
++    # the mapping can disappear and trigger native PID lookups.
++    if(@requested > 1 && ($^O eq 'cygwin' || $^O eq 'msys')) {
++        my %listed = map { $_ => 1 } @requested;
++        @requested = grep {
++            my $pid = winpid_to_pid($_);
++            $pid == $_ || !$listed{$pid};
++        } @requested;
++    }
+     if(scalar(@requested) > 2) {
+         @requested = sort({$a <=> $b} @requested);
+     }

@@ -1,0 +1,139 @@
+"""Build once, run the same curl tests in different orders on one Windows VM."""
+import csv
+import hashlib
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+GIT = Path(r'C:\Program Files\Git')
+BASH = GIT / 'bin/bash.exe'
+REPORT = ROOT / 'results'
+REVS = {
+    'run5': 'cbc912377dd492af7944a213e386b2bfc3c34ee5',
+    'dec15': 'ad5684184e024b519e909dd9e89ca44505b10389',
+}
+STOPS = '1 29 1086 1238 1273 1475 1523 2330'
+FOCUS = '--min=1600 !1238 !1475 !250 !251'
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def apply(patch, reverse=False):
+    cmd = ['git', 'apply'] + (['-R'] if reverse else [])
+    sp.run([*cmd, '--check', ROOT / patch], cwd='src', check=True)
+    sp.run([*cmd, ROOT / patch], cwd='src', check=True)
+
+
+def prepare(rev, profile):
+    sp.run(['git', 'init', '--bare', 'curl.git'], check=True)
+    git = ['git', '-C', 'curl.git']
+    sp.run([*git, 'fetch', '--no-tags', '--depth=1',
+            'https://github.com/curl/curl.git', rev], check=True)
+    if sp.check_output([*git, 'rev-parse', 'FETCH_HEAD'], text=True).strip() != rev:
+        raise RuntimeError('Unexpected commit')
+    Path('src').mkdir()
+    with sp.Popen([*git, 'archive', rev], stdout=sp.PIPE) as p:
+        sp.run(['tar', '-xf', '-', '-C', 'src'], stdin=p.stdout, check=True)
+        if p.wait():
+            raise RuntimeError('git archive failed')
+    if profile == 'stops':
+        apply('runner-timing.patch')
+    sp.run([str(ROOT / 'build.cmd'), profile], check=True)
+    if profile == 'suite' and sha(Path('stock.exe')) == sha(Path('wait.exe')):
+        raise RuntimeError('Expected different server binaries')
+    # The native Windows interpreter may have only a python.exe entry point.
+    interp = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-u', sys.executable],
+                             text=True).strip()
+    Path('shim').mkdir()
+    with open('shim/python3', 'w', newline='\n') as f:
+        f.write('#!/bin/sh\nexec ' + shlex.quote(interp) + ' "$@"\n')
+
+
+def run(label, profile, jobs, mask, op):
+    b = Path('src/b')
+    server = b / 'tests/server/servers.exe'
+    if profile == 'suite':
+        shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
+    args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
+            f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
+    args.extend({'stops': STOPS, 'focus': FOCUS, 'suite': '--min=1600'}[profile].split())
+    env = os.environ.copy()
+    env['CURL_TEST_NO_TASKKILL'] = '1'
+    env['PATH'] = str(Path('shim').resolve()) + os.pathsep + env['PATH']
+    for key in ['APPVEYOR_API_URL', 'CURL_DIRSUFFIX', 'CURL_TEST_MIN']:
+        env.pop(key, None)
+    cmd = [str(Path('jobwatch.exe').resolve()), mask, str(REPORT / (label + '.csv')),
+           str(BASH), '--noprofile', '--norc', '-c',
+           'export PATH="$PWD/../lib:/usr/bin:$PATH"; time perl ../../tests/runtests.pl "$@"',
+           'test', *args]
+    header = f'RUN {label} {" ".join(args)}\n'
+    for binary in [server, b / 'lib/libcurl.dll', b / 'src/curl.exe',
+                   Path('src/tests/processhelp.pm')]:
+        header += f'{binary.name} {sha(binary)}\n'
+    print(header, flush=True)
+    p = sp.run(cmd, cwd=b / 'tests', env=env, timeout=3650,
+               stdout=sp.PIPE, stderr=sp.STDOUT)
+    s = p.stdout.decode('utf8', errors='replace').replace('\r', '')
+    # Drop the Windows process tables the harness can print on a stale PID.
+    s = re.sub(r'Task info \(via tasklist\).*?taskkill disabled via CURL_TEST_NO_TASKKILL\.\n',
+               '', s, flags=re.S)
+    if 'before taskkill:' in s or 'CommandLine' in s:
+        raise RuntimeError('Incomplete process diagnostic')
+    (REPORT / (label + '.log')).write_text(header + s, encoding='utf8')
+    for line in s.splitlines():
+        if line.startswith(('TESTDONE:', 'TESTFAIL:', 'Spent ', 'POST ', 'JOBWATCH ', 'real\t')):
+            print(line, flush=True)
+    with (REPORT / (label + '.csv')).open(newline='') as f:
+        n = sum(r['name'].lower() == 'tasklist.exe' for r in csv.DictReader(f))
+    print('TASKLIST', n, flush=True)
+    return (p.returncode == 0 and ' active=0 ' in s and
+            ('8 tests out of 8 reported OK' in s if profile == 'stops' else
+             'reported OK: 100%' in s))
+
+
+def main(profile, ref, order, mask):
+    if mask not in ('0', '3', '5') or order not in ('ab', 'ba'):
+        raise ValueError('Invalid parameters')
+    REPORT.mkdir()
+    os.chdir(tempfile.mkdtemp(prefix='ct-'))
+    print(profile, REVS[ref], order, mask, flush=True)
+    prepare(REVS[ref], profile)
+    if profile == 'stops':
+        plan = [(n, op) for n in (10, 1) for op in ['base', 'alias', 'alias', 'base'] * 2]
+    elif profile == 'focus':
+        plan = [(10, op) for op in ['base', 'alias', 'alias', 'base']]
+    elif profile == 'suite':
+        plan = [(10, op) for op in ['base', 'alias', 'both', 'wait']]
+    else:
+        raise ValueError(profile)
+    if order == 'ba':
+        swap = {'base': 'alias', 'alias': 'base', 'both': 'wait', 'wait': 'both'}
+        plan = [(n, swap[op]) for n, op in plan]
+    source = Path('src/tests/processhelp.pm')
+    baseline = sha(source)
+    success = True
+    for i, (n, op) in enumerate(plan):
+        alias = op in ('alias', 'both')
+        if alias:
+            apply('pid-alias.patch')
+        try:
+            if not run(f'{i:02d}-j{n}-{op}', profile, n, mask, op):
+                success = False
+        finally:
+            if alias:
+                apply('pid-alias.patch', True)
+            if sha(source) != baseline:
+                raise RuntimeError('processhelp.pm did not round trip')
+    return int(not success)
+
+
+if __name__ == '__main__':
+    sys.exit(main(*sys.argv[1:]))

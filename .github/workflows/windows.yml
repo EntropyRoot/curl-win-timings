@@ -1,0 +1,58 @@
+name: Windows timings
+run-name: ${{ inputs.profile }} / ${{ inputs.revision }} / ${{ inputs.order }} / mask ${{ inputs.mask }}
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [stops, focus, suite]
+        default: stops
+      revision:
+        type: choice
+        options: [run5, dec15]
+        default: run5
+      order:
+        type: choice
+        options: [ab, ba]
+        default: ab
+      mask:
+        type: choice
+        options: ['3', '5', '0']
+        default: '3'
+
+permissions:
+  contents: read
+
+jobs:
+  timings:
+    if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 85
+    env:
+      PROFILE: ${{ inputs.profile }}
+      REVISION: ${{ inputs.revision }}
+      ORDER: ${{ inputs.order }}
+      MASK: ${{ inputs.mask }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Runner and toolchain
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          git --version
+          cmake --version
+          ninja --version
+          python --version
+          & 'C:\Program Files\Git\usr\bin\perl.exe' -V:version -V:osname
+      - name: Build and test
+        run: python -u bench.py "$env:PROFILE" "$env:REVISION" "$env:ORDER" "$env:MASK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: timings-${{ inputs.profile }}-${{ inputs.order }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 7

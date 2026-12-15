@@ -1,0 +1,52 @@
+diff --git a/tests/server/sockfilt.c b/tests/server/sockfilt.c
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -413,6 +413,7 @@
+   INPUT_RECORD inputrecord;
+   LARGE_INTEGER size, pos;
+   DWORD type, length, ret;
++  DWORD delay = 0;
+ 
+   /* retrieve handles from internal structure */
+   data = (struct select_ws_wait_data *)lpParameter;
+@@ -503,19 +504,14 @@
+      * Approach: Loop till either the internal event is signalled
+      *           or there is data in the pipe available for reading.
+      */
+-    while(WaitForMultipleObjectsEx(1, handles, FALSE, 0, FALSE)
+-          == WAIT_TIMEOUT) {
+-      /* peek into the pipe and retrieve the amount of data available */
++    while(WaitForSingleObject(handles[0], delay) == WAIT_TIMEOUT) {
++      /* Check once immediately, then wait for abort between probes. */
++      delay = 1;
+       length = 0;
+       if(PeekNamedPipe(handle, NULL, 0, NULL, &length, NULL)) {
+-        /* if there is no data available, sleep and continue waiting */
+-        if(length == 0) {
+-          SleepEx(0, FALSE);
++        if(!length)
+           continue;
+-        }
+-        else {
+-          logmsg("[select_ws_wait_thread] PeekNamedPipe len: %lu", length);
+-        }
++        logmsg("[select_ws_wait_thread] PeekNamedPipe len: %lu", length);
+       }
+       else {
+         /* if the pipe has NOT been closed, sleep and continue waiting */
+@@ -527,7 +523,6 @@
+                  ret, buffer);
+           if(ret == ERROR_NOT_SUPPORTED)  /* avoid potential endless loop */
+              break;
+-          SleepEx(0, FALSE);
+           continue;
+         }
+         else {
+@@ -537,6 +532,7 @@
+       /* there is some data available, stop waiting */
+       logmsg("[select_ws_wait_thread] data available, PIPE: %p", handle);
+       SetEvent(signal);
++      break;
+     }
+     break;
+ 

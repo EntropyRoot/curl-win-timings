@@ -1,0 +1,26 @@
+# Windows test timings
+
+Small, manually dispatched experiments on Git for Windows Perl and an x86
+MSVC Release build of [curl](https://github.com/curl/curl). Each job checks
+out a fixed curl commit outside this repository. All comparisons within
+that job share the same VM, build directory, binaries and seed (258975)
+except for the indicated server binary swap in the suite profile.
+
+* `stops` runs eight tests, four times per variant at each of -j10 and -j1.
+  Both variants count external tasklist calls and separate server shutdown
+  from the subsequent log lock wait.
+* `focus` repeats the VS2012 selection with tests 1238, 1475, 250 and 251
+  excluded on both sides. The hosted runner has a newer Windows and MSVC.
+* `suite` uses the usual exclusions and crosses two independent changes.
+
+`base` keeps the original PID handling. `alias` filters a native PID only
+if it maps to a Cygwin child already in the same shutdown request.
+`wait` tests an interruptible one-millisecond wait between pipe probes in
+sockfilt. `both` enables both changes. These are experiments. For each
+profile, choosing `ba` swaps the PID variants in the sequence.
+
+The mask is a Windows process affinity mask. Zero leaves the job unrestricted.
+The job wrapper measures CPU time of the test process and its descendants.
+Individual process lifetimes overlap. Compare shell real time, TESTDONE and
+the aggregate worker phase times separately. Native taskkill is disabled.
+Results are in the workflow logs and the per-run artifact.
