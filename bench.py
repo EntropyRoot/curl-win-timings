@@ -27,6 +27,20 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verification_client():
+    # The Git runtime mounts its own bin directories. They work even when
+    # Windows has no 8.3 name for the installation directory.
+    for path in sorted(GIT.glob('*/bin/curl.exe')):
+        vc = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-u', path],
+                             text=True).strip()
+        if ' ' not in vc and vc.startswith('/'):
+            sp.run([BASH, '--noprofile', '--norc', '-c', '"$1" -V',
+                    'verify', vc], check=True)
+            print('Verification client', vc, sha(path), flush=True)
+            return vc
+    raise RuntimeError('Cannot locate Git for Windows curl')
+
+
 def apply(patch, reverse=False):
     cmd = ['git', 'apply'] + (['-R'] if reverse else [])
     sp.run([*cmd, '--check', ROOT / patch], cwd='src', check=True)
@@ -63,7 +77,7 @@ def prepare(rev, profile):
         f.write('#!/bin/sh\nexec ' + shlex.quote(interp) + ' "$@"\n')
 
 
-def run(label, profile, jobs, mask, op):
+def run(label, profile, jobs, mask, op, vc):
     b = Path('src/b')
     server = b / 'tests/server/servers.exe'
     if profile in ('suite', 'pipe', 'pipe-vc'):
@@ -71,11 +85,7 @@ def run(label, profile, jobs, mask, op):
     args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
     args.extend({'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600').split())
-    if profile == 'pipe-vc':
-        vc = sp.check_output([GIT / 'usr/bin/cygpath.exe', '-ms',
-                              GIT / 'mingw64/bin/curl.exe'], text=True).strip()
-        if not Path(vc).is_file() or ' ' in vc:
-            raise RuntimeError('Need a short path to Git for Windows curl')
+    if vc:
         args.extend(['-vc', vc])
     env = os.environ.copy()
     env['CURL_TEST_NO_TASKKILL'] = '1'
@@ -117,6 +127,7 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    vc = verification_client() if profile == 'pipe-vc' else None
     prepare(REVS[ref], profile)
     if profile == 'stops':
         plan = [(n, op) for n in (10, 1) for op in ['base', 'alias', 'alias', 'base'] * 2]
@@ -142,7 +153,7 @@ def main(profile, ref, order, mask):
         if alias:
             apply('pid-alias.patch')
         try:
-            if not run(f'{i:02d}-j{n}-{op}', profile, n, mask, op):
+            if not run(f'{i:02d}-j{n}-{op}', profile, n, mask, op, vc):
                 success = False
         finally:
             if alias:
