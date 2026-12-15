@@ -113,13 +113,13 @@ def redact(s):
     return result
 
 
-def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None):
+def run(label, profile, jobs, mask, op, vc, bash=BASH, extra=None, report='-rf'):
     b = Path('src/b')
     cfg = 'Release' if profile == 'compatible' else ''
     server = b / 'tests/server' / cfg / 'servers.exe'
     if profile in ('suite', 'pipe', 'pipe-vc', 'cohort', 'runtime', 'affinity', 'compatible'):
         shutil.copyfile('wait.exe' if op in ('both', 'wait') else 'stock.exe', server)
-    args = ['-a', '-p', '~flaky', '~timing-dependent', '-rf', '--retry=5',
+    args = ['-a', '-p', '~flaky', '~timing-dependent', report, '--retry=5',
             f'-j{jobs}', '--seed=258975', '--buildinfo', '!1119', '!1167']
     selection = {'stops': STOPS, 'focus': FOCUS}.get(profile, '--min=1600')
     args.extend((extra or selection).split())
@@ -233,6 +233,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile in ('coverage', 'omissions'):
+        from selection import compare
+        return compare(sys.modules[__name__], profile, ref, order, mask)
     if profile == 'compatible':
         from compatible import compare
         return compare(sys.modules[__name__], ref, order, mask)

@@ -79,3 +79,14 @@ The job wrapper measures CPU time of the test process and its descendants.
 Individual process lifetimes overlap. Compare shell real time, TESTDONE and
 the aggregate worker phase times separately. Native taskkill is disabled.
 Results are in the workflow logs and the per-run artifact.
+
+Two selection checks use revision 'run5', CMake 3.21.7, the archived MSYS
+toolchain, the stock test runner and server, and the usual short -r report.
+They target the successful test IDs from AppVeyor jobs j71nh7yr2adixbt9
+and y27kd3er6d0jdyoq. The compiler and Windows versions still differ.
+
+* 'coverage' compares each full set with the 1629 IDs common to the two.
+  The second half repeats the same comparisons in reverse order.
+* 'omissions' keeps the December build fixed and rotates the reference,
+  four exclusions and seven exclusions through three blocks on one VM.
+  Those exclusions are only for replicating the historical measurements.
