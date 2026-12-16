@@ -62,8 +62,9 @@ static void record(FILE *f, HANDLE job, DWORD pid, int create) {
       double wall=now();
       if(GetProcessTimes(e->proc,&birth,&exit,&k,&u)) {
         GetExitCodeProcess(e->proc,&ret);
-        fprintf(f,"%lu,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%lu\n",pid,e->name,e->start,wall,
-                sec(exit)-sec(birth),sec(u),sec(k),ret);
+        fprintf(f,"%lu,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%lu,%.6f,%.6f\n",
+                pid,e->name,e->start,wall,sec(exit)-sec(birth),sec(u),sec(k),ret,
+                sec(birth)-11644473600.0,sec(exit)-11644473600.0);
         seen++;
       }
       else missed++;
@@ -98,7 +99,7 @@ int main(int argc, char **argv) {
   }
   while(*cmd==' '||*cmd=='\t') cmd++;
   CHECK(!fopen_s(&out,argv[2],"wb"));
-  fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status\n");
+  fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status,birth_utc,exit_utc\n");
   mask=strtoul(argv[1],NULL,0);
   job=CreateJobObjectA(NULL,NULL);
   CHECK(job);

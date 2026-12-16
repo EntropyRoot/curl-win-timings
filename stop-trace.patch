@@ -1,32 +1,46 @@
 diff --git a/tests/processhelp.pm b/tests/processhelp.pm
 --- a/tests/processhelp.pm
 +++ b/tests/processhelp.pm
-@@ -35,6 +35,8 @@
+@@ -35,6 +35,9 @@
  
  my $has_win32_process;
  our ($tasklist_count, $tasklist_time, @signals);
 +our ($child, $rounds, $hits, $native, @requested_pids, @reaped);
-+my %started;
++our (@queries, @sent_at, @origins);
++my (%started, %origin);
  
  BEGIN {
      use base qw(Exporter);
-@@ -144,6 +146,7 @@
+@@ -143,7 +146,16 @@
+                     my $result = qx(tasklist -fi \"$filter\" 2>$dev_null);
                      if(defined $tasklist_count) {
                          ++$tasklist_count;
-                         $tasklist_time += Time::HiRes::time() - $start;
-+                        ++$hits if(index($result, $pid) != -1);
+-                        $tasklist_time += Time::HiRes::time() - $start;
++                        my $end = Time::HiRes::time();
++                        $tasklist_time += $end - $start;
++                        my $hit = index($result, $pid) != -1;
++                        ++$hits if($hit);
++                        my $name = $hit ? "other" : "miss";
++                        if($hit && $result =~ /^\s*((?:sh|bash|perl|curl|servers|tunits|tasklist)\.exe)\s+$pid\s/im) {
++                            $name = lc($1);
++                        }
++                        push @queries, sprintf("%d/%d/%s/%.6f/%.6f",
++                            $pid, $rounds, $name, $start, $end);
                      }
                      if(index($result, $pid) != -1) {
                          return -$pid;
-@@ -155,6 +158,7 @@
+@@ -155,6 +167,10 @@
  
          # verify if currently existing and alive
          if(kill(0, $pid)) {
-+            $started{$_[0]} = $pid if($child && $_[0] > 4194304);
++            if($child && $_[0] > 4194304) {
++                $started{$_[0]} = $pid;
++                $origin{$child} = "$child/$_[0]/$pid";
++            }
              return $pid;
          }
      }
-@@ -171,6 +175,11 @@
+@@ -171,6 +187,11 @@
      if($pid > 0) {
          # request the process to quit
          $pid = winpid_to_pid($pid);
@@ -38,7 +52,15 @@ diff --git a/tests/processhelp.pm b/tests/processhelp.pm
          if($pid > 4194304 && os_is_win()) {
              $pid -= 4194304;
              if($^O ne 'MSWin32') {
-@@ -278,7 +287,9 @@
+@@ -225,6 +246,7 @@
+         my $start = Time::HiRes::time();
+         my $sent = kill($method, $pid);
+         if(defined $tasklist_count) {
++            push @sent_at, sprintf("%.6f", $start);
+             push @signals, sprintf("%s/%d/%d/%.6f", $method, $pid, $sent,
+                                    Time::HiRes::time() - $start);
+         }
+@@ -278,7 +300,9 @@
      }
  
      # wait on the process to terminate
@@ -49,17 +71,18 @@ diff --git a/tests/processhelp.pm b/tests/processhelp.pm
  }
  
  #######################################################################
-@@ -329,6 +340,9 @@
+@@ -329,6 +353,10 @@
  
      # Make 'requested' hold the non-duplicate pids from 'pidlist'.
      @requested = split(' ', $pidlist);
 +    if(defined $tasklist_count) {
++        push @origins, map { $origin{$_} } grep { $origin{$_} } @requested;
 +        push @requested_pids, map { $_ . "/" . ($started{$_} || 0) } @requested;
 +    }
      return if(not @requested);
      if(scalar(@requested) > 2) {
          @requested = sort({$a <=> $b} @requested);
-@@ -366,6 +380,7 @@
+@@ -366,6 +394,7 @@
      if(@signalled) {
          my $twentieths = 5 * 20;
          while($twentieths--) {
@@ -70,10 +93,13 @@ diff --git a/tests/processhelp.pm b/tests/processhelp.pm
 diff --git a/tests/runner.pm b/tests/runner.pm
 --- a/tests/runner.pm
 +++ b/tests/runner.pm
-@@ -1131,6 +1131,11 @@
+@@ -1131,6 +1131,14 @@
      Time::HiRes::sleep($postcommanddelay) if($postcommanddelay);
  
      local @processhelp::signals;
++    local @processhelp::queries;
++    local @processhelp::sent_at;
++    local @processhelp::origins;
 +    local @processhelp::requested_pids;
 +    local @processhelp::reaped;
 +    local $processhelp::rounds = 0;
@@ -82,13 +108,14 @@ diff --git a/tests/runner.pm b/tests/runner.pm
      local $processhelp::tasklist_count = 0;
      local $processhelp::tasklist_time = 0;
      my $stopstart = Time::HiRes::time();
-@@ -1154,12 +1159,18 @@
+@@ -1154,12 +1162,22 @@
  
      if(@killtestservers || $$testtimings{"timesrvrlog"} - $lockstart > 1) {
          logmsg sprintf("POST test=%d pid=%d before=%.3f stop=%.3f lock=%.3f " .
 -                       "tasklist_n=%d tasklist_s=%.3f signals=%s\n", $testnum, $$,
 +                       "tasklist_n=%d tasklist_s=%.3f signals=%s " .
-+                       "pids=%s reaped=%s rounds=%d hits=%d skipped=%d t=%.6f\n",
++                       "pids=%s reaped=%s rounds=%d hits=%d skipped=%d t=%.6f " .
++                       "origins=%s sent_at=%s queries=%s\n",
 +                       $testnum, $$,
                         $stopstart - $$testtimings{"timetoolend"},
                         $lockstart - $stopstart,
@@ -99,7 +126,10 @@ diff --git a/tests/runner.pm b/tests/runner.pm
 +                       join(",", @processhelp::requested_pids),
 +                       join(",", @processhelp::reaped),
 +                       $processhelp::rounds, $processhelp::hits,
-+                       $processhelp::native, $stopstart);
++                       $processhelp::native, $stopstart,
++                       join(",", @processhelp::origins),
++                       join(",", @processhelp::sent_at),
++                       join(",", @processhelp::queries));
      }
  
      return 0;

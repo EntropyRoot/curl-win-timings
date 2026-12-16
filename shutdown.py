@@ -21,8 +21,9 @@ def compare(bench, ref, order, mask):
             bench.apply('pid-startnew.patch')
         try:
             print(label, 'servers.pm', bench.sha(source), flush=True)
+            # These two tests skipped at HTTP-unix startup on 2012 R2.
             if not bench.run(label, 'compatible', 10, mask, 'base', None,
-                             shell, '--min=1600', '-r'):
+                             shell, '!1435 !1436 --min=1600', '-r'):
                 success = False
             log = (bench.REPORT / (label + '.log')).read_text(encoding='utf8')
             if '1676 tests out of 1676 reported OK' not in log:
