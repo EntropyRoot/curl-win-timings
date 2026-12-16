@@ -1,0 +1,19 @@
+diff --git a/tests/servers.pm b/tests/servers.pm
+index e1e4599652..03321fcc66 100644
+--- a/tests/servers.pm
++++ b/tests/servers.pm
+@@ -374,10 +374,10 @@ sub startnew {
+     my $count = $timeout;
+     while($count--) {
+         $pid2 = pidfromfile($pidfile, 0);
+-        if(($pid2 > 0) && pidexists($pid2)) {
+-            # if $pid2 is valid, then make sure this pid is alive, as
+-            # otherwise it is likely to be the _previous_ pidfile or
+-            # similar!
++        # Check that the process is alive as the pidfile might be stale.
++        if(($pid2 > 0) && (my $pid = pidexists($pid2))) {
++            # A Windows PID can lose its mapping to the child on exit.
++            $pid2 = $child if($pid == $child);
+             last;
+         }
+         if(checkdied($child)) {

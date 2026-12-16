@@ -5,11 +5,11 @@ on:
     inputs:
       profile:
         type: choice
-        options: [stops, focus, suite, pipe, pipe-vc, cohort, signals, runtime, affinity, legacy, legacy-cohort, legacy-signals, compatible, coverage, omissions, pop3, matched, sampled, remaining]
+        options: [stops, focus, suite, pipe, pipe-vc, cohort, signals, runtime, affinity, legacy, legacy-cohort, legacy-signals, compatible, coverage, omissions, pop3, matched, sampled, remaining, shutdown]
         default: stops
       revision:
         type: choice
-        options: [run5, dec15, parent, dec15b]
+        options: [run5, dec15, parent, dec15b, dec11, dec12]
         default: run5
       order:
         type: choice

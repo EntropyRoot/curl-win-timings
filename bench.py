@@ -15,6 +15,8 @@ GIT = Path(r'C:\Program Files\Git')
 BASH = GIT / 'bin/bash.exe'
 REPORT = ROOT / 'results'
 REVS = {
+    'dec11': 'b143f7bf8a19793296e713e00043aedeb5b7f426',
+    'dec12': '46edc80265b2be1f67610ac790005a8df630cb0a',
     'parent': '9ff6b22f58d96c69607faf100070fe20edd254bb',
     'run5': 'cbc912377dd492af7944a213e386b2bfc3c34ee5',
     'dec15': 'ad5684184e024b519e909dd9e89ca44505b10389',
@@ -235,6 +237,9 @@ def main(profile, ref, order, mask):
     REPORT.mkdir()
     os.chdir(tempfile.mkdtemp(prefix='ct-'))
     print(profile, REVS[ref], order, mask, flush=True)
+    if profile == 'shutdown':
+        from shutdown import compare
+        return compare(sys.modules[__name__], ref, order, mask)
     if profile == 'remaining':
         from sampled import remaining
         return remaining(sys.modules[__name__], ref, order, mask)

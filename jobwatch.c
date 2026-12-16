@@ -115,6 +115,11 @@ int main(int argc, char **argv) {
   si.cb=sizeof(si);
   QueryPerformanceFrequency(&freq);
   QueryPerformanceCounter(&origin);
+  {
+    FILETIME utc;
+    GetSystemTimeAsFileTime(&utc);
+    fprintf(stderr,"JOBSTART %.6f\n",sec(utc) - 11644473600.0);
+  }
   CHECK(CreateProcessA(NULL,cmd,NULL,NULL,TRUE,CREATE_SUSPENDED,NULL,NULL,&si,&pi));
   if(!AssignProcessToJobObject(job,pi.hProcess)) {
     TerminateProcess(pi.hProcess,253);

@@ -1,0 +1,116 @@
+diff --git a/tests/processhelp.pm b/tests/processhelp.pm
+--- a/tests/processhelp.pm
++++ b/tests/processhelp.pm
+@@ -35,6 +35,8 @@
+ 
+ my $has_win32_process;
+ our ($tasklist_count, $tasklist_time, @signals);
++our ($child, $rounds, $hits, $native, @requested_pids, @reaped);
++my %started;
+ 
+ BEGIN {
+     use base qw(Exporter);
+@@ -144,6 +146,7 @@
+                     if(defined $tasklist_count) {
+                         ++$tasklist_count;
+                         $tasklist_time += Time::HiRes::time() - $start;
++                        ++$hits if(index($result, $pid) != -1);
+                     }
+                     if(index($result, $pid) != -1) {
+                         return -$pid;
+@@ -155,6 +158,7 @@
+ 
+         # verify if currently existing and alive
+         if(kill(0, $pid)) {
++            $started{$_[0]} = $pid if($child && $_[0] > 4194304);
+             return $pid;
+         }
+     }
+@@ -171,6 +175,11 @@
+     if($pid > 0) {
+         # request the process to quit
+         $pid = winpid_to_pid($pid);
++        # Do not act on a missing or changed native mapping in this run.
++        if($pid > 4194304 || ($started{$_[0]} && $started{$_[0]} != $pid)) {
++            ++$native if(defined $tasklist_count);
++            return;
++        }
+         if($pid > 4194304 && os_is_win()) {
+             $pid -= 4194304;
+             if($^O ne 'MSWin32') {
+@@ -278,7 +287,9 @@
+     }
+ 
+     # wait on the process to terminate
+-    return waitpid($pid, $flags);
++    my $got = waitpid($pid, $flags);
++    push @reaped, $got if($got > 0 && defined $tasklist_count);
++    return $got;
+ }
+ 
+ #######################################################################
+@@ -329,6 +340,9 @@
+ 
+     # Make 'requested' hold the non-duplicate pids from 'pidlist'.
+     @requested = split(' ', $pidlist);
++    if(defined $tasklist_count) {
++        push @requested_pids, map { $_ . "/" . ($started{$_} || 0) } @requested;
++    }
+     return if(not @requested);
+     if(scalar(@requested) > 2) {
+         @requested = sort({$a <=> $b} @requested);
+@@ -366,6 +380,7 @@
+     if(@signalled) {
+         my $twentieths = 5 * 20;
+         while($twentieths--) {
++            ++$rounds if(defined $tasklist_count);
+             for(my $i = scalar(@signalled) - 1; $i >= 0; $i--) {
+                 my $pid = $signalled[$i];
+                 if(!pidexists($pid)) {
+diff --git a/tests/runner.pm b/tests/runner.pm
+--- a/tests/runner.pm
++++ b/tests/runner.pm
+@@ -1131,6 +1131,11 @@
+     Time::HiRes::sleep($postcommanddelay) if($postcommanddelay);
+ 
+     local @processhelp::signals;
++    local @processhelp::requested_pids;
++    local @processhelp::reaped;
++    local $processhelp::rounds = 0;
++    local $processhelp::hits = 0;
++    local $processhelp::native = 0;
+     local $processhelp::tasklist_count = 0;
+     local $processhelp::tasklist_time = 0;
+     my $stopstart = Time::HiRes::time();
+@@ -1154,12 +1159,18 @@
+ 
+     if(@killtestservers || $$testtimings{"timesrvrlog"} - $lockstart > 1) {
+         logmsg sprintf("POST test=%d pid=%d before=%.3f stop=%.3f lock=%.3f " .
+-                       "tasklist_n=%d tasklist_s=%.3f signals=%s\n", $testnum, $$,
++                       "tasklist_n=%d tasklist_s=%.3f signals=%s " .
++                       "pids=%s reaped=%s rounds=%d hits=%d skipped=%d t=%.6f\n",
++                       $testnum, $$,
+                        $stopstart - $$testtimings{"timetoolend"},
+                        $lockstart - $stopstart,
+                        $$testtimings{"timesrvrlog"} - $lockstart,
+                        $processhelp::tasklist_count, $processhelp::tasklist_time,
+-                       join(",", @processhelp::signals));
++                       join(",", @processhelp::signals),
++                       join(",", @processhelp::requested_pids),
++                       join(",", @processhelp::reaped),
++                       $processhelp::rounds, $processhelp::hits,
++                       $processhelp::native, $stopstart);
+     }
+ 
+     return 0;
+diff --git a/tests/servers.pm b/tests/servers.pm
+--- a/tests/servers.pm
++++ b/tests/servers.pm
+@@ -352,6 +352,7 @@
+         die "error: exec() has returned";
+     }
+ 
++    local $processhelp::child = $child;
+     # Ugly hack but ssh client and gnutls-serv do not support pid files
+     if($fakepidfile) {
+         if(open(my $out, ">", $pidfile)) {

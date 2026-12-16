@@ -9,6 +9,13 @@ binary is swapped in the pipe experiments.
 * `stops` runs eight tests, four times per variant at each of -j10 and -j1.
   Both variants count external tasklist calls and separate server shutdown
   from the subsequent log lock wait.
+* `shutdown` replays the VS2012 test selection from builds 55275754
+  (`dec11`) and 55281054 (`dec12`) on Server 2022. Use mask 3. Order
+  `ab` runs stock, child PID, stock, child PID. Order `ba` reverses it.
+  Each POST line includes requested PIDs and their startup mappings,
+  successful waits, polling rounds and tasklist matches. The probe skips
+  native signals when the mapping is absent or has changed. Only the
+  PID patch changes between runs. Check counts and retries in the logs.
 * `focus` repeats the VS2012 selection with tests 1238, 1475, 250 and 251
   excluded on both sides. The hosted runner has a newer Windows and MSVC.
 * `suite` uses the usual exclusions and crosses two independent changes.
