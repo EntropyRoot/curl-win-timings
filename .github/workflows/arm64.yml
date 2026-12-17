@@ -1,12 +1,14 @@
-name: ARM64 server shutdown
+name: ARM64 idle wait
 on:
   push:
-    branches: [bench/arm64-stop]
+    branches: [bench/arm64-hires]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
       - jobwatch.c
       - stop-times.patch
+      - idle-wait.patch
+      - hires-wait.patch
       - arm64-cases.txt
       - arm64-times.awk
   workflow_dispatch:
@@ -18,13 +20,12 @@ jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
     runs-on: windows-11-arm
-    name: pair-${{ matrix.replica }}-${{ matrix.order }}
-    timeout-minutes: 40
+    name: run-${{ matrix.order }}
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        replica: [1, 2]
-        order: [AB, BA]
+        order: [ABC, ACB, BAC, BCA, CAB, CBA]
     defaults:
       run:
         shell: msys2 {0}
@@ -52,7 +53,7 @@ jobs:
           install: mingw-w64-clang-aarch64-libpsl perl unzip
       - name: Dependencies
         run: bash arm64.sh deps
-      - name: Build both servers
+      - name: Build three servers
         run: bash arm64.sh build
       - name: Full suite
         if: ${{ !cancelled() && hashFiles('ready') != '' }}
@@ -60,7 +61,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: pair-${{ matrix.replica }}-${{ matrix.order }}-full
+          name: run-${{ matrix.order }}-full
           path: results/full
           if-no-files-found: warn
           retention-days: 7

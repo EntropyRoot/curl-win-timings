@@ -75,13 +75,25 @@ build() {
   cp "$server" ../B.exe
   git apply -R ../idle-wait.patch
   git diff --exit-code -- "$src"
+  # Same wait, but a millisecond that is actually one.
+  git apply ../hires-wait.patch
+  test "$(git hash-object "$src")" = 03c77a125995fbb01449ccca3ce449ac96c384d2
+  "${make[@]}" --target testdeps
+  cp "$server" ../C.exe
+  git apply -R ../hires-wait.patch
+  git diff --exit-code -- "$src"
   git apply ../stop-times.patch
-  if cmp -s ../A.exe ../B.exe; then
-    echo 'Identical binaries'
-    exit 1
-  fi
-  file ../A.exe ../B.exe bld/src/Debug/curl.exe
-  sha256sum ../A.exe ../B.exe bld/src/Debug/curl.exe
+  local x y
+  for x in A B C; do
+    for y in A B C; do
+      if [[ $x < $y ]] && cmp -s "../$x.exe" "../$y.exe"; then
+        echo "Identical binaries: $x $y"
+        exit 1
+      fi
+    done
+  done
+  file ../A.exe ../B.exe ../C.exe bld/src/Debug/curl.exe
+  sha256sum ../A.exe ../B.exe ../C.exe bld/src/Debug/curl.exe
   touch ../ready
 }
 
@@ -114,7 +126,7 @@ pair() {
     flags=$(cases "$mode")
   fi
   export TFLAGS="-j8 -rf --seed=202822 --min=$expected -vc $(cygpath -u "$SYSTEMROOT/System32/curl.exe") $flags"
-  for n in 0 1; do
+  for ((n = 0; n < ${#order}; n++)); do
     variant=${order:n:1}
     log="$dest/$mode-$n-$variant"
     cp "../$variant.exe" "$server"

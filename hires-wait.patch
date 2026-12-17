@@ -1,0 +1,70 @@
+diff --git a/tests/server/sockfilt.c b/tests/server/sockfilt.c
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -406,10 +406,35 @@
+   HANDLE signal; /* internal event to signal handle trigger */
+   HANDLE abort;  /* internal event to abort waiting threads */
+ };
++
++#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
++#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
++#endif
++
++/* Wait about a millisecond on an idle pipe. A plain 1 ms timeout lasts a
++ * whole timer tick (15.6 ms by default), so use a high resolution timer
++ * when there is one. Return TRUE when the abort event is set. */
++static BOOL select_ws_idle(HANDLE abort, HANDLE timer)
++{
++  LARGE_INTEGER due;
++  HANDLE waits[2];
++
++  if(timer) {
++    due.QuadPart = -10000; /* relative, in 100 ns units */
++    if(SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
++      waits[0] = abort;
++      waits[1] = timer;
++      return WaitForMultipleObjectsEx(2, waits, FALSE, INFINITE, FALSE) !=
++             WAIT_OBJECT_0 + 1;
++    }
++  }
++  return WaitForSingleObjectEx(abort, 1, FALSE) != WAIT_TIMEOUT;
++}
++
+ static DWORD WINAPI select_ws_wait_thread(void *lpParameter)
+ {
+   struct select_ws_wait_data *data;
+-  HANDLE signal, handle, handles[2];
++  HANDLE signal, handle, handles[2], timer;
+   INPUT_RECORD inputrecord;
+   LARGE_INTEGER size, pos;
+   DWORD type, length, ret;
+@@ -503,14 +528,18 @@
+      * Approach: Loop till either the internal event is signalled
+      *           or there is data in the pipe available for reading.
+      */
++    timer = CreateWaitableTimerExW(NULL, NULL,
++                                   CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                   TIMER_MODIFY_STATE | SYNCHRONIZE);
+     while(WaitForMultipleObjectsEx(1, handles, FALSE, 0, FALSE)
+           == WAIT_TIMEOUT) {
+       /* peek into the pipe and retrieve the amount of data available */
+       length = 0;
+       if(PeekNamedPipe(handle, NULL, 0, NULL, &length, NULL)) {
+-        /* if there is no data available, sleep and continue waiting */
+         if(length == 0) {
+-          SleepEx(0, FALSE);
++          /* Avoid spinning on an idle pipe. Wake immediately on abort. */
++          if(select_ws_idle(handles[0], timer))
++            break;
+           continue;
+         }
+         else {
+@@ -538,6 +567,8 @@
+       logmsg("[select_ws_wait_thread] data available, PIPE: %p", handle);
+       SetEvent(signal);
+     }
++    if(timer)
++      CloseHandle(timer);
+     break;
+ 
+   default:
