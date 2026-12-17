@@ -1,10 +1,12 @@
-name: ARM64 sockfilt
+name: ARM64 HTTP and FTP
 on:
   push:
-    branches: [bench/arm64]
+    branches: [bench/http-ftp]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
+      - arm64-cases.txt
+      - arm64-times.awk
   workflow_dispatch:
 
 permissions:
@@ -14,13 +16,13 @@ jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
     runs-on: windows-11-arm
-    name: ${{ matrix.order }}
-    timeout-minutes: 65
+    name: ${{ matrix.first }}-${{ matrix.order }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        # ABBA gets a second act.
-        order: [ABBA, BAAB]
+        first: [http, mixed]
+        order: [AB, BA]
     defaults:
       run:
         shell: msys2 {0}
@@ -29,6 +31,7 @@ jobs:
       CURL_TEST_MIN: 1760
       VCPKG_DISABLE_METRICS: '1'
       DO_NOT_TRACK: '1'
+      FIRST: ${{ matrix.first }}
       ORDER: ${{ matrix.order }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,22 +53,32 @@ jobs:
         run: bash arm64.sh deps
       - name: Build both servers
         run: bash arm64.sh build
-      - name: First pair
+      - name: HTTP and interleaved FTP
         run: bash arm64.sh first
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: ${{ matrix.order }}-1
+          name: ${{ matrix.first }}-${{ matrix.order }}-first
           path: results/first
           if-no-files-found: warn
           retention-days: 7
-      - name: Reverse order
+      - name: Reverse the pairs
         if: ${{ !cancelled() && hashFiles('ready') != '' }}
         run: bash arm64.sh second
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: ${{ matrix.order }}-2
+          name: ${{ matrix.first }}-${{ matrix.order }}-second
           path: results/second
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Full suite
+        if: ${{ !cancelled() && hashFiles('ready') != '' }}
+        run: bash arm64.sh full
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: ${{ matrix.first }}-${{ matrix.order }}-full
+          path: results/full
           if-no-files-found: warn
           retention-days: 7

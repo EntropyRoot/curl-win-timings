@@ -84,41 +84,79 @@ build() {
   touch ../ready
 }
 
+# Start one FTP test per four HTTP tests. Keep HTTP order the same either way.
+cases() {
+  awk -v mode="$1" '
+    $1 == "http" { for(i = 2; i <= NF; i++) h[++nh] = $i }
+    $1 == "ftp"  { for(i = 2; i <= NF; i++) f[++nf] = $i }
+    END {
+      if(nh != 984 || nf != 244) exit 1
+      for(i = 1; i <= nh; i++) {
+        if(mode == "mixed" && (i - 1) % 4 == 0 && j < nf)
+          printf "%s ", f[++j]
+        printf "%s ", h[i]
+      }
+    }' ../arm64-cases.txt
+}
+
 pair() {
-  local dest="../results/$1" n variant log rc=0
+  local mode=$1 order=$2 n variant log flags expected
+  case "$mode" in
+    http)  expected=984 ;;
+    mixed) expected=1228 ;;
+    full)  expected=1850 ;;
+    *) exit 2 ;;
+  esac
+  if [[ $mode == full ]]; then
+    flags='!498 ~3000 ~3001 ~3023 ~3024 ~SCP ~SFTP ~601 ~603 ~617 ~619 ~621 ~641 ~665 ~2004 ~3022'
+  else
+    flags=$(cases "$mode")
+  fi
+  export TFLAGS="-j8 -rf --seed=202822 --min=$expected -vc $(cygpath -u "$SYSTEMROOT/System32/curl.exe") $flags"
+  for n in 0 1; do
+    variant=${order:n:1}
+    log="$dest/$mode-$n-$variant"
+    cp "../$variant.exe" "$server"
+    cmp "../$variant.exe" "$server"
+    echo "$mode $n ($variant)"
+    sha256sum "$server" bld/src/Debug/curl.exe > "$log.sha256"
+    cat "$log.sha256"
+    ../jobwatch.exe 0 "$log.csv" cmake.exe --build bld --config Debug --target test-ci > "$log.raw" 2>&1 || rc=1
+    sha256sum -c "$log.sha256"
+    tr -d '\r' < "$log.raw" | awk '
+      /^Test suite total running time breakdown/ { stats = 1 }
+      /^::endgroup::/ { stats = 0 }
+      stats || /^(test [0-9]+ |[^ ]+ OK \([0-9]|TESTDONE:|TESTFAIL:|RETRIED:|FAIL-IGNORED|JOBWATCH |[*] (Args|Perl|System|Seed|curl |libcurl))/ { print }
+    ' > "$log.txt"
+    mv "$log.raw" "../$mode-$n-$variant.raw"
+    grep -E '^(TEST(DONE|FAIL)|RETRIED|JOBWATCH |[*] (Perl|Seed))' "$log.txt" || rc=1
+    grep -q 'TESTDONE: .* tests out of .* reported OK' "$log.txt" || rc=1
+    awk -v mode="$mode" -f ../arm64-times.awk ../arm64-cases.txt "$log.txt" || rc=1
+    awk -F, 'tolower($2) == "servers.exe" { cpu += $6 + $7; n++ }
+             END { printf "servers.exe CPU %.3fs (%d processes)\n", cpu, n }' "$log.csv"
+  done
+}
+
+compare() {
+  local dest="../results/$1" rc=0 other=http ab=$ORDER ba
   cd curl
   mkdir -p "$dest"
   export PATH="$PWD/bld/lib/Debug:$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/installed/arm64-windows/Debug/bin:/c/OpenSSH-ARM64:$PATH:/c/my-stunnel/bin"
   export CURL_TEST_SSH_ENABLE_KEX=diffie-hellman-group16-sha512
-  export TFLAGS='-j8 --min=1850 !498 ~3000 ~3001 ~3023 ~3024 ~SCP ~SFTP ~601 ~603 ~617 ~619 ~621 ~641 ~665 ~2004 ~3022'
-  TFLAGS+=" -vc $(cygpath -u "$SYSTEMROOT/System32/curl.exe")"
   bld/src/Debug/curl.exe --disable --version
-  for n in "$2" "$3"; do
-    variant=${ORDER:n:1}
-    log="$dest/$n-$variant"
-    cp "../$variant.exe" "$server"
-    cmp "../$variant.exe" "$server"
-    echo "Run $n ($variant)"
-    sha256sum "$server" bld/src/Debug/curl.exe > "$log.sha256"
-    cat "$log.sha256"
-    ../jobwatch.exe 0 "$log.csv" cmake.exe --build bld --config Debug --target test-ci > "$log.txt" 2>&1 || rc=1
-    sha256sum -c "$log.sha256"
-    if grep -qE 'Task info \(via|before taskkill:' "$log.txt"; then
-      grep -E '^(test [0-9]+ |[^ ]+ OK \([0-9]|TESTDONE:|TESTFAIL:|RETRIED:|FAIL-IGNORED|Spent |JOBWATCH )' "$log.txt" > "$log.filtered"
-      mv "$log.filtered" "$log.txt"
-    fi
-    grep -E '^(TEST(DONE|FAIL)|RETRIED|JOBWATCH |Spent |[*] (Args|Perl|System|Seed)|test 0(574|575) )' "$log.txt" || tail -n 20 "$log.txt"
-    awk -F, 'tolower($2) == "servers.exe" { cpu += $6 + $7; n++ }
-             END { printf "servers.exe CPU %.3fs (%d processes)\n", cpu, n }' "$log.csv"
-    grep -q 'TESTDONE: .* tests out of .* reported OK' "$log.txt" || rc=1
-  done
+  [[ $FIRST == http ]] && other=mixed
+  ba=${ORDER:1:1}${ORDER:0:1}
+  case "$1" in
+    first)  pair "$FIRST" "$ab"; pair "$other" "$ba" ;;
+    second) pair "$FIRST" "$ba"; pair "$other" "$ab" ;;
+    full)   pair full "$ab" ;;
+  esac
   return "$rc"
 }
 
 case "$1" in
   deps) deps ;;
   build) build ;;
-  first) pair first 0 1 ;;
-  second) pair second 2 3 ;;
+  first|second|full) compare "$1" ;;
   *) exit 2 ;;
 esac
