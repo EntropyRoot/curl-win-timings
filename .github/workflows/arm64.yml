@@ -1,11 +1,12 @@
-name: ARM64 idle wait
+name: ARM64 busy cores
 on:
   push:
-    branches: [bench/arm64-hires]
+    branches: [bench/arm64-burner]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
       - jobwatch.c
+      - burner.c
       - stop-times.patch
       - idle-wait.patch
       - hires-wait.patch
@@ -20,12 +21,14 @@ jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
     runs-on: windows-11-arm
-    name: run-${{ matrix.order }}
-    timeout-minutes: 55
+    name: run-${{ matrix.replica }}-${{ matrix.order }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        order: [ABC, ACB, BAC, BCA, CAB, CBA]
+        replica: [1, 2]
+        # Balanced for position and for the previous variant.
+        order: [ABED, BDAE, DEBA, EADB]
     defaults:
       run:
         shell: msys2 {0}
@@ -61,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: run-${{ matrix.order }}-full
+          name: run-${{ matrix.replica }}-${{ matrix.order }}-full
           path: results/full
           if-no-files-found: warn
           retention-days: 7

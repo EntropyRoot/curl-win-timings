@@ -46,6 +46,7 @@ build() {
 
   # shellcheck disable=SC2086
   "$cc" -nologo -O2 $cflags jobwatch.c -link $ldflags
+  "$cc" -nologo -O2 $cflags burner.c -link $ldflags
   cd curl
   test "$(git rev-parse HEAD)" = d9b618c8f8840788405efa85ce33f2828f7359b6
   test "$(git hash-object "$src")" = 945388b62fe66c1eb761e5cc637ed6a78a500bad
@@ -113,7 +114,7 @@ cases() {
 }
 
 pair() {
-  local mode=$1 order=$2 n variant log flags expected
+  local mode=$1 order=$2 n variant exe burner log flags expected
   case "$mode" in
     http)  expected=984 ;;
     mixed) expected=1228 ;;
@@ -129,12 +130,30 @@ pair() {
   for ((n = 0; n < ${#order}; n++)); do
     variant=${order:n:1}
     log="$dest/$mode-$n-$variant"
-    cp "../$variant.exe" "$server"
-    cmp "../$variant.exe" "$server"
+    # D and E run B with the cores kept busy outside the measured job,
+    # at normal and at idle priority.
+    exe=$variant burner=
+    case "$variant" in
+      D) exe=B burner=normal ;;
+      E) exe=B burner=idle ;;
+    esac
+    cp "../$exe.exe" "$server"
+    cmp "../$exe.exe" "$server"
     echo "$mode $n ($variant)"
     sha256sum "$server" bld/src/Debug/curl.exe > "$log.sha256"
     cat "$log.sha256"
+    if [[ -n $burner ]]; then
+      rm -f ../burner.stop
+      ../burner.exe "$NUMBER_OF_PROCESSORS" "$burner" "$(cygpath -aw ../burner.stop)" > "$log.burner" &
+      burner=$!
+    fi
     ../jobwatch.exe 0 "$log.csv" cmake.exe --build bld --config Debug --target test-ci > "$log.raw" 2>&1 || rc=1
+    if [[ -n $burner ]]; then
+      touch ../burner.stop
+      wait "$burner" || rc=1
+      cat "$log.burner"
+      grep -q '^BURNER ' "$log.burner" || rc=1
+    fi
     sha256sum -c "$log.sha256"
     tr -d '\r' < "$log.raw" | awk '
       /^Test suite total running time breakdown/ { stats = 1 }
