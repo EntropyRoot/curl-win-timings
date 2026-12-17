@@ -84,6 +84,7 @@ build() {
   git apply -R ../hires-wait.patch
   git diff --exit-code -- "$src"
   git apply ../stop-times.patch
+  git apply ../kill-trace.patch
   local x y
   for x in A B C; do
     for y in A B C; do
@@ -147,7 +148,12 @@ pair() {
       ../burner.exe "$NUMBER_OF_PROCESSORS" "$burner" "$(cygpath -aw ../burner.stop)" > "$log.burner" &
       burner=$!
     fi
+    # One trace file per Perl process, merged after the run.
+    CURL_KILLTRACE=$(cygpath -am "$log.kill") \
     ../jobwatch.exe 0 "$log.csv" cmake.exe --build bld --config Debug --target test-ci > "$log.raw" 2>&1 || rc=1
+    cat /dev/null "$log.kill".* 2>/dev/null | sort -n > "$log.kill" || true
+    rm -f "$log.kill".*
+    echo "kill trace: $(wc -l < "$log.kill") lines"
     if [[ -n $burner ]]; then
       touch ../burner.stop
       wait "$burner" || rc=1

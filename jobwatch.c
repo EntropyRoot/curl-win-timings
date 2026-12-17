@@ -2,15 +2,19 @@
    Usage: jobwatch mask process.csv command arg...
    mask is a logical-processor affinity mask or 0 for unrestricted.
    Wrap the test command in a single Windows Job and measure its descendants.
-   Process times are in seconds. Missed short processes remain in job totals. */
+   Process times are in seconds. Missed short processes remain in job totals.
+   birth_epoch and exit_epoch are Windows' own process times as Unix time, to
+   line up with Time::HiRes::time() in Perl. cmd is kept for the TLS chain
+   and the servers only. */
 #define WIN32_LEAN_AND_MEAN
-#define _WIN32_WINNT 0x0601
+#define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static LARGE_INTEGER freq, origin;
+static FILETIME wallorigin;
 static double now(void) {
   LARGE_INTEGER t;
   QueryPerformanceCounter(&t);
@@ -19,12 +23,64 @@ static double now(void) {
 static double sec(FILETIME t) {
   return ((double)t.dwHighDateTime*4294967296.0+t.dwLowDateTime)*1e-7;
 }
+/* Seconds between 1601-01-01 and 1970-01-01. */
+static double epoch(FILETIME t) {
+  return sec(t)-11644473600.0;
+}
+/* The documented part of PROCESS_BASIC_INFORMATION, with the padding spelt
+   out so the same layout works for 32 and 64 bit. */
+typedef struct {
+  LONG_PTR status;
+  PVOID peb;
+  ULONG_PTR affinity;
+  LONG_PTR priority;
+  ULONG_PTR pid;
+  ULONG_PTR ppid;
+} basic_info;
+typedef LONG (WINAPI *query_fn)(HANDLE, int, PVOID, ULONG, PULONG);
+static query_fn query;
 typedef struct {
   DWORD id;
+  DWORD ppid;
   HANDLE proc;
   double start;
   char name[MAX_PATH];
+  char cmd[1024];
 } entry;
+static void info(entry *e) {
+  basic_info b;
+  ULONG got = 0;
+  union {
+    struct {
+      USHORT length;
+      USHORT capacity;
+      PWSTR buffer;
+    } s;
+    BYTE raw[16384];
+  } u;
+  size_t i, n;
+  e->ppid=0;
+  e->cmd[0]=0;
+  if(!query) return;
+  if(query(e->proc,0,&b,sizeof(b),&got)>=0) e->ppid=(DWORD)b.ppid;
+  if(_stricmp(e->name,"tstunnel.exe") && _stricmp(e->name,"servers.exe") &&
+     _strnicmp(e->name,"getprocaddr",11) && _stricmp(e->name,"perl.exe") &&
+     _stricmp(e->name,"sh.exe"))
+    return;
+  /* 60 is ProcessCommandLineInformation, Windows 8.1 and later. */
+  if(query(e->proc,60,&u,sizeof(u),&got)<0 || !u.s.buffer) return;
+  n=u.s.length/sizeof(WCHAR);
+  if(n>sizeof(e->cmd)-1) n=sizeof(e->cmd)-1;
+  for(i=0;i<n;i++) {
+    WCHAR w=u.s.buffer[i];
+    e->cmd[i]=(char)(w<32 || w>126 || w=='"' || w==',' ? '\'' : w);
+  }
+  e->cmd[n]=0;
+  /* Perl and sh run for every test: keep only the TLS wrappers. */
+  if((!_stricmp(e->name,"perl.exe") || !_stricmp(e->name,"sh.exe")) &&
+     !strstr(e->cmd,"secureserver") && !strstr(e->cmd,"stunnel"))
+    e->cmd[0]=0;
+}
 static entry tree[2048];
 static DWORD missed, seen;
 static void record(FILE *f, HANDLE job, DWORD pid, int create) {
@@ -49,6 +105,7 @@ static void record(FILE *f, HANDLE job, DWORD pid, int create) {
         char *base=strrchr(path,'\\');
         if(base) strncpy_s(e->name,sizeof(e->name),base+1,_TRUNCATE);
       }
+      info(e);
       return;
     }
     CloseHandle(p);
@@ -62,8 +119,8 @@ static void record(FILE *f, HANDLE job, DWORD pid, int create) {
       double wall=now();
       if(GetProcessTimes(e->proc,&birth,&exit,&k,&u)) {
         GetExitCodeProcess(e->proc,&ret);
-        fprintf(f,"%lu,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%lu\n",pid,e->name,e->start,wall,
-                sec(exit)-sec(birth),sec(u),sec(k),ret);
+        fprintf(f,"%lu,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%lu,%lu,%.6f,%.6f,%s\n",pid,e->name,e->start,wall,
+                sec(exit)-sec(birth),sec(u),sec(k),ret,e->ppid,epoch(birth),epoch(exit),e->cmd);
         seen++;
       }
       else missed++;
@@ -98,7 +155,8 @@ int main(int argc, char **argv) {
   }
   while(*cmd==' '||*cmd=='\t') cmd++;
   CHECK(!fopen_s(&out,argv[2],"wb"));
-  fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status\n");
+  fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status,ppid,birth_epoch,exit_epoch,cmd\n");
+  query=(query_fn)(void (*)(void))GetProcAddress(GetModuleHandleA("ntdll.dll"),"NtQueryInformationProcess");
   mask=strtoul(argv[1],NULL,0);
   job=CreateJobObjectA(NULL,NULL);
   CHECK(job);
@@ -115,6 +173,7 @@ int main(int argc, char **argv) {
   si.cb=sizeof(si);
   QueryPerformanceFrequency(&freq);
   QueryPerformanceCounter(&origin);
+  GetSystemTimePreciseAsFileTime(&wallorigin);
   CHECK(CreateProcessA(NULL,cmd,NULL,NULL,TRUE,CREATE_SUSPENDED,NULL,NULL,&si,&pi));
   if(!AssignProcessToJobObject(job,pi.hProcess)) {
     TerminateProcess(pi.hProcess,253);
@@ -151,9 +210,9 @@ int main(int argc, char **argv) {
         fprintf(stderr,"\nPENDING %s start=%.3f age=%.3f\n",e->name,e->start,now()-e->start);
     }
   }
-  fprintf(stderr,"\nJOBWATCH wall=%.6f drained=%.6f user=%.6f kernel=%.6f count=%lu seen=%lu missed=%lu active=%lu mask=%lu exit=%lu\n",
+  fprintf(stderr,"\nJOBWATCH wall=%.6f drained=%.6f user=%.6f kernel=%.6f count=%lu seen=%lu missed=%lu active=%lu mask=%lu exit=%lu origin=%.6f\n",
           end>=0?end:now(),now(),cpu.TotalUserTime.QuadPart*1e-7,cpu.TotalKernelTime.QuadPart*1e-7,
-          cpu.TotalProcesses,seen,missed,cpu.ActiveProcesses,mask,code);
+          cpu.TotalProcesses,seen,missed,cpu.ActiveProcesses,mask,code,epoch(wallorigin));
   fclose(out);
   CloseHandle(pi.hProcess); CloseHandle(port); CloseHandle(job);
   return cpu.ActiveProcesses?252:(int)code;

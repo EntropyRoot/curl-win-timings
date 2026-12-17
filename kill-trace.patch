@@ -1,0 +1,123 @@
+diff --git a/tests/processhelp.pm b/tests/processhelp.pm
+--- a/tests/processhelp.pm
++++ b/tests/processhelp.pm
+@@ -36,6 +36,25 @@
+ my $has_win32_process;
+ our ($list_count, $list_time);
+ 
++# Append one line per event to "$CURL_KILLTRACE.<perl pid>" when set.
++sub killtrace {
++    my $base = $ENV{'CURL_KILLTRACE'};
++    return if(!$base);
++    if(open(my $fh, '>>', "$base.$$")) {
++        printf $fh "%.6f %d %s\n", Time::HiRes::time(), $$, join(' ', @_);
++        close($fh);
++    }
++}
++
++# Windows PID for a Cygwin/MSYS PID or a virtual one, 0 if unknown.
++sub tracewin {
++    my $pid = $_[0];
++    return $pid - 4194304 if($pid > 4194304);
++    my $win;
++    $win = Cygwin::pid_to_winpid($pid) if($^O eq 'cygwin' || $^O eq 'msys');
++    return $win || 0;
++}
++
+ BEGIN {
+     use base qw(Exporter);
+ 
+@@ -197,7 +216,9 @@
+ 
+     if($pid > 0) {
+         # request the process to quit
++        my $req = $pid;
+         $pid = winpid_to_pid($pid);
++        killtrace('signal', $method, "req=$req", "pid=$pid", 'win=' . tracewin($pid));
+         if($pid > 4194304 && os_is_win()) {
+             $pid -= 4194304;
+             if($^O ne 'MSWin32') {
+@@ -249,7 +270,8 @@
+         }
+ 
+         # signal the process to terminate
+-        kill($method, $pid);
++        my $ret = kill($method, $pid);
++        killtrace('sent', $method, "pid=$pid", "ret=$ret");
+     }
+ }
+ 
+@@ -351,6 +373,7 @@
+     # Make 'requested' hold the non-duplicate pids from 'pidlist'.
+     @requested = split(' ', $pidlist);
+     return if(not @requested);
++    killtrace('killpid', 'pids=' . join(',', @requested));
+     if(scalar(@requested) > 2) {
+         @requested = sort({$a <=> $b} @requested);
+     }
+@@ -366,7 +389,11 @@
+         if($tmp =~ /^(\d+)$/) {
+             my $pid = $1;
+             if($pid > 0) {
+-                if(pidexists($pid)) {
++                my $t0 = Time::HiRes::time();
++                my $alive = pidexists($pid);
++                killtrace('exists', "pid=$pid", "res=$alive", 'win=' . tracewin($pid),
++                          sprintf('dt=%.6f', Time::HiRes::time() - $t0));
++                if($alive) {
+                     print("RUN: Process with pid $pid signalled to die\n")
+                         if($verbose);
+                     pidterm($pid);
+@@ -390,6 +417,7 @@
+             for(my $i = scalar(@signalled) - 1; $i >= 0; $i--) {
+                 my $pid = $signalled[$i];
+                 if(!pidexists($pid)) {
++                    killtrace('gone', "pid=$pid", 'round=' . (99 - $twentieths));
+                     print("RUN: Process with pid $pid gracefully died\n")
+                         if($verbose);
+                     splice @signalled, $i, 1;
+@@ -411,6 +439,7 @@
+             if($pid > 0) {
+                 print("RUN: Process with pid $pid forced to die with SIGKILL\n")
+                     if($verbose);
++                killtrace('forcing', "pid=$pid", 'win=' . tracewin($pid));
+                 pidkill($pid);
+                 # if possible reap its dead children
+                 pidwait($pid, &WNOHANG);
+@@ -423,7 +452,9 @@
+     if(@reapchild) {
+         foreach my $pid (@reapchild) {
+             if($pid > 0) {
+-                pidwait($pid, 0);
++                killtrace('reap', "pid=$pid");
++                my $r = pidwait($pid, 0);
++                killtrace('reaped', "pid=$pid", "ret=$r");
+             }
+         }
+     }
+diff --git a/tests/servers.pm b/tests/servers.pm
+--- a/tests/servers.pm
++++ b/tests/servers.pm
+@@ -2890,6 +2890,7 @@
+     #
+     # kill sockfilter processes for all pingpong servers
+     #
++    processhelp::killtrace('stopservers', "logdir=$LOGDIR");
+     killallsockfilters("$LOGDIR/$PIDDIR", $verb);
+     my $t1 = Time::HiRes::time();
+     #
+@@ -2909,12 +2910,14 @@
+                     }
+                 }
+             }
++            processhelp::killtrace('server', $server, "pids=$run{$server}");
+             $pidlist .= "$run{$server} ";
+             $run{$server} = 0;
+         }
+         $runcert{$server} = 0 if($runcert{$server});
+     }
+     killpid($verb, $pidlist);
++    processhelp::killtrace('killpid-end');
+     my $t2 = Time::HiRes::time();
+     #
+     # cleanup all server pid files
