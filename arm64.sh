@@ -75,6 +75,7 @@ build() {
   cp "$server" ../B.exe
   git apply -R ../idle-wait.patch
   git diff --exit-code -- "$src"
+  git apply ../stop-times.patch
   if cmp -s ../A.exe ../B.exe; then
     echo 'Identical binaries'
     exit 1
@@ -126,10 +127,11 @@ pair() {
     tr -d '\r' < "$log.raw" | awk '
       /^Test suite total running time breakdown/ { stats = 1 }
       /^::endgroup::/ { stats = 0 }
-      stats || /^(test [0-9]+ |[^ ]+ OK \([0-9]|TESTDONE:|TESTFAIL:|RETRIED:|FAIL-IGNORED|JOBWATCH |[*] (Args|Perl|System|Seed|curl |libcurl))/ { print }
+      stats || /^(test [0-9]+ |[^ ]+ OK \([0-9]|TESTDONE:|TESTFAIL:|RETRIED:|FAIL-IGNORED|JOBWATCH |STOPTIME |STOPTOTAL |PENDING |[*] (Args|Perl|System|Seed|curl |libcurl))/ { print }
     ' > "$log.txt"
     mv "$log.raw" "../$mode-$n-$variant.raw"
-    grep -E '^(TEST(DONE|FAIL)|RETRIED|JOBWATCH |[*] (Perl|Seed))' "$log.txt" || rc=1
+    grep -E '^(TEST(DONE|FAIL)|RETRIED|JOBWATCH |STOPTIME |STOPTOTAL |PENDING |[*] (Perl|Seed))' "$log.txt" || rc=1
+    grep -q '^STOPTOTAL ' "$log.txt" || rc=1
     grep -q 'TESTDONE: .* tests out of .* reported OK' "$log.txt" || rc=1
     awk -v mode="$mode" -f ../arm64-times.awk ../arm64-cases.txt "$log.txt" || rc=1
     awk -F, 'tolower($2) == "servers.exe" { cpu += $6 + $7; n++ }
@@ -144,7 +146,7 @@ compare() {
   export PATH="$PWD/bld/lib/Debug:$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/installed/arm64-windows/Debug/bin:/c/OpenSSH-ARM64:$PATH:/c/my-stunnel/bin"
   export CURL_TEST_SSH_ENABLE_KEX=diffie-hellman-group16-sha512
   bld/src/Debug/curl.exe --disable --version
-  [[ $FIRST == http ]] && other=mixed
+  [[ ${FIRST:-http} == http ]] && other=mixed
   ba=${ORDER:1:1}${ORDER:0:1}
   case "$1" in
     first)  pair "$FIRST" "$ab"; pair "$other" "$ba" ;;

@@ -1,0 +1,64 @@
+--- a/tests/runtests.pl
++++ b/tests/runtests.pl
+@@ -3263,4 +3263,5 @@
+
+ # Tests done, stop the servers
++my $stop_begin = Time::HiRes::time();
+ foreach my $runnerid (values %runnerids) {
+     runnerac_stopservers($runnerid);
+@@ -3274,4 +3275,6 @@
+     logmsg $logs;
+ }
++
++logmsg sprintf("STOPTOTAL seconds=%.6f\n", Time::HiRes::time() - $stop_begin);
+
+ # Kill the runners
+--- a/tests/servers.pm
++++ b/tests/servers.pm
+@@ -2885,8 +2885,12 @@
+ sub stopservers {
+     my $verb = $_[0];
++    my $t0 = Time::HiRes::time();
++    local $processhelp::list_count = 0;
++    local $processhelp::list_time = 0;
+     #
+     # kill sockfilter processes for all pingpong servers
+     #
+     killallsockfilters("$LOGDIR/$PIDDIR", $verb);
++    my $t1 = Time::HiRes::time();
+     #
+     # kill all server pids from %run hash clearing them
+@@ -2912,4 +2916,5 @@
+     }
+     killpid($verb, $pidlist);
++    my $t2 = Time::HiRes::time();
+     #
+     # cleanup all server pid files
+@@ -2933,4 +2938,8 @@
+     }
+
++    logmsg sprintf("STOPTIME filters=%.6f servers=%.6f files=%.6f " .
++                   "lists=%d list_s=%.6f\n", $t1-$t0, $t2-$t1,
++                   Time::HiRes::time()-$t2, $processhelp::list_count,
++                   $processhelp::list_time);
+     return $result;
+ }
+--- a/tests/processhelp.pm
++++ b/tests/processhelp.pm
+@@ -35,4 +35,5 @@
+
+ my $has_win32_process;
++our ($list_count, $list_time);
+
+ BEGIN {
+@@ -166,5 +167,10 @@
+                     my $filter = "PID eq $pid";
+                     # https://ss64.com/nt/tasklist.html
++                    my $start = Time::HiRes::time() if defined $list_count;
+                     my $result = qx(tasklist -fi \"$filter\" 2>$dev_null);
++                    if(defined $list_count) {
++                        $list_count++;
++                        $list_time += Time::HiRes::time() - $start;
++                    }
+                     if(index($result, $pid) != -1) {
+                         return -$pid;

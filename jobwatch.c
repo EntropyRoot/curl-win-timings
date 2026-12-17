@@ -143,6 +143,14 @@ int main(int argc, char **argv) {
   }
   CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&cpu,sizeof(cpu),NULL));
   GetExitCodeProcess(pi.hProcess,&code);
+  if(cpu.ActiveProcesses) {
+    for(i=0;i<2048;i++) {
+      entry *e=&tree[i];
+      DWORD status;
+      if(e->proc && GetExitCodeProcess(e->proc,&status) && status==STILL_ACTIVE)
+        fprintf(stderr,"\nPENDING %s start=%.3f age=%.3f\n",e->name,e->start,now()-e->start);
+    }
+  }
   fprintf(stderr,"\nJOBWATCH wall=%.6f drained=%.6f user=%.6f kernel=%.6f count=%lu seen=%lu missed=%lu active=%lu mask=%lu exit=%lu\n",
           end>=0?end:now(),now(),cpu.TotalUserTime.QuadPart*1e-7,cpu.TotalKernelTime.QuadPart*1e-7,
           cpu.TotalProcesses,seen,missed,cpu.ActiveProcesses,mask,code);
