@@ -7,7 +7,7 @@
    line up with Time::HiRes::time() in Perl. cmd is kept for the TLS chain
    and the servers only. */
 #define WIN32_LEAN_AND_MEAN
-#define _WIN32_WINNT 0x0602
+#define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include <winternl.h>
 #pragma comment(lib, "ntdll.lib")
@@ -85,9 +85,22 @@ static void info(entry *e) {
 }
 static entry tree[2048];
 static DWORD missed, seen;
+/* Has the helper started exit without the child handle becoming signaled? */
+static int exiting(DWORD parent) {
+  int i;
+  DWORD code;
+  for(i=0;i<2048;i++) {
+    entry *e=tree+i;
+    if(e->proc && e->ppid==parent && !_stricmp(e->name,"tstunnel.exe") &&
+       GetExitCodeProcess(e->proc,&code) && code==143 &&
+       WaitForSingleObject(e->proc,0)==WAIT_TIMEOUT)
+      return 1;
+  }
+  return 0;
+}
 /* Sample only the TLS pairs in this job. In N, put the per-day thread
    back at normal priority before shutdown. */
-static void sample(FILE *out, int normal) {
+static void sample(FILE *out, int normal, int idle) {
   static ULONGLONG buf[1024 * 1024];
   SYSTEM_PROCESS_INFORMATION *p;
   double at = now();
@@ -98,14 +111,15 @@ static void sample(FILE *out, int normal) {
     entry *e=tree+i;
     SYSTEM_THREAD_INFORMATION *t;
     DWORD code;
-    int tls;
+    int tls, waiting;
     if(!e->proc || !strstr(e->cmd,"_stunnel.conf")) continue;
     tls=!_stricmp(e->name,"tstunnel.exe");
     if((!tls && _stricmp(e->name,"sh.exe")) ||
        !GetExitCodeProcess(e->proc,&code))
       continue;
+    waiting=!tls && exiting(e->id);
     /* tid 0 records the process wait result, even if no threads remain. */
-    fprintf(out,"%.6f,%lu,0,%lu,0,0,%lu,0,0\n",at,e->id,code,
+    fprintf(out,"%.6f,%lu,0,%lu,0,0,%lu,0,0,-1\n",at,e->id,code,
             WaitForSingleObject(e->proc,0));
     p=(SYSTEM_PROCESS_INFORMATION *)buf;
     while((DWORD)(ULONG_PTR)p->UniqueProcessId!=e->id && p->NextEntryOffset)
@@ -115,6 +129,7 @@ static void sample(FILE *out, int normal) {
       for(j=0;j<p->NumberOfThreads;j++,t++) {
         DWORD id=(DWORD)(ULONG_PTR)t->ClientId.UniqueThread;
         int changed=0;
+        double cpu=-1;
         if(normal && tls &&
            t->BasePriority==p->BasePriority+THREAD_PRIORITY_LOWEST) {
           HANDLE h=OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION,
@@ -125,9 +140,26 @@ static void sample(FILE *out, int normal) {
             changed=SetThreadPriority(h,THREAD_PRIORITY_NORMAL) ? 1 : -1;
           if(h) CloseHandle(h);
         }
-        fprintf(out,"%.6f,%lu,%lu,%lu,%ld,%ld,%lu,%lu,%d\n",at,e->id,id,
+        if(waiting) {
+          HANDLE h=OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION,
+                              FALSE,id);
+          PWSTR name=NULL;
+          if(h && GetProcessIdOfThread(h)==e->id &&
+             WaitForSingleObject(e->proc,0)==WAIT_TIMEOUT &&
+             SUCCEEDED(GetThreadDescription(h,&name)) && name) {
+            if(!wcscmp(name,L"sig")) {
+              FILETIME a,b,k,u;
+              if(GetThreadTimes(h,&a,&b,&k,&u)) cpu=sec(k)+sec(u);
+              if(idle && GetThreadPriority(h)==THREAD_PRIORITY_NORMAL)
+                changed=SetThreadPriority(h,THREAD_PRIORITY_IDLE) ? 1 : -1;
+            }
+            LocalFree(name);
+          }
+          if(h) CloseHandle(h);
+        }
+        fprintf(out,"%.6f,%lu,%lu,%lu,%ld,%ld,%lu,%lu,%d,%.6f\n",at,e->id,id,
                 code,t->BasePriority,t->Priority,t->ThreadState,t->WaitReason,
-                changed);
+                changed,cpu);
       }
     }
   }
@@ -193,6 +225,7 @@ int main(int argc, char **argv) {
   FILE *out=NULL, *threads=NULL;
   char *path=getenv("TLS_THREADS");
   int normal=getenv("TLS_NORMAL")!=NULL;
+  int idle=getenv("TLS_IDLE_SIG")!=NULL;
   double next=0;
   char *cmd=GetCommandLineA();
   int i;
@@ -211,7 +244,7 @@ int main(int argc, char **argv) {
   CHECK(!fopen_s(&out,argv[2],"wb"));
   if(path) {
     CHECK(!fopen_s(&threads,path,"wb"));
-    fprintf(threads,"time,pid,tid,code,base,priority,state,reason,changed\n");
+    fprintf(threads,"time,pid,tid,code,base,priority,state,reason,changed,sig_cpu\n");
   }
   fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status,ppid,birth_epoch,exit_epoch,cmd\n");
   query=(query_fn)(void (*)(void))GetProcAddress(GetModuleHandleA("ntdll.dll"),"NtQueryInformationProcess");
@@ -257,7 +290,7 @@ int main(int argc, char **argv) {
       if(!cpu.ActiveProcesses) break;
     }
     if(threads && now()>=next) {
-      sample(threads,normal);
+      sample(threads,normal,idle);
       next=now()+0.25;
     }
     if((end>=0 && now()-end>12) || now()>3600) break;
