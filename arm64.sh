@@ -134,7 +134,9 @@ pair() {
     # D and E run B with the cores kept busy outside the measured job,
     # at normal and at idle priority.
     exe=$variant burner=
+    unset TLS_NORMAL
     case "$variant" in
+      N) exe=B; export TLS_NORMAL=1 ;;
       D) exe=B burner=normal ;;
       E) exe=B burner=idle ;;
     esac
@@ -149,6 +151,7 @@ pair() {
       burner=$!
     fi
     # One trace file per Perl process, merged after the run.
+    TLS_THREADS=$(cygpath -am "$log.threads") \
     CURL_KILLTRACE=$(cygpath -am "$log.kill") \
     ../jobwatch.exe 0 "$log.csv" cmake.exe --build bld --config Debug --target test-ci > "$log.raw" 2>&1 || rc=1
     cat /dev/null "$log.kill".* 2>/dev/null | sort -n > "$log.kill" || true

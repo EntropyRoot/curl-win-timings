@@ -1,7 +1,7 @@
-name: ARM64 kill trace
+name: ARM64 stunnel priority
 on:
   push:
-    branches: [bench/arm64-trace]
+    branches: [bench/arm64-priority]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
@@ -27,8 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        replica: [1, 2, 3]
-        order: [AB, BA]
+        replica: [1]
+        order: [ABN, NBA]
     defaults:
       run:
         shell: msys2 {0}
