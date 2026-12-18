@@ -1,7 +1,7 @@
-name: ARM64 stunnel priority
+name: ARM64 shell priority
 on:
   push:
-    branches: [bench/arm64-priority]
+    branches: [bench/arm64-signal]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         replica: [1]
-        order: [ABN, NBA]
+        order: [BS, SB]
     defaults:
       run:
         shell: msys2 {0}

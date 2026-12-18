@@ -134,8 +134,9 @@ pair() {
     # D and E run B with the cores kept busy outside the measured job,
     # at normal and at idle priority.
     exe=$variant burner=
-    unset TLS_NORMAL
+    unset TLS_NORMAL TLS_IDLE_SIG
     case "$variant" in
+      S) exe=B; export TLS_IDLE_SIG=1 ;;
       N) exe=B; export TLS_NORMAL=1 ;;
       D) exe=B burner=normal ;;
       E) exe=B burner=idle ;;
