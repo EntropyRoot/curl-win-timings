@@ -115,7 +115,8 @@ static void sample(FILE *out, int normal) {
       for(j=0;j<p->NumberOfThreads;j++,t++) {
         DWORD id=(DWORD)(ULONG_PTR)t->ClientId.UniqueThread;
         int changed=0;
-        if(normal && tls && t->BasePriority==6) {
+        if(normal && tls &&
+           t->BasePriority==p->BasePriority+THREAD_PRIORITY_LOWEST) {
           HANDLE h=OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION,
                               FALSE,id);
           if(h && GetProcessIdOfThread(h)==e->id &&
