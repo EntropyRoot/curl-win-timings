@@ -9,6 +9,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
+#include <winternl.h>
+#pragma comment(lib, "ntdll.lib")
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,12 +85,60 @@ static void info(entry *e) {
 }
 static entry tree[2048];
 static DWORD missed, seen;
+/* Sample only the TLS pairs in this job. In N, put the per-day thread
+   back at normal priority before shutdown. */
+static void sample(FILE *out, int normal) {
+  static ULONGLONG buf[1024 * 1024];
+  SYSTEM_PROCESS_INFORMATION *p;
+  double at = now();
+  ULONG i, j;
+  if(NtQuerySystemInformation(SystemProcessInformation, buf, sizeof(buf), NULL) < 0)
+    return;
+  for(i=0;i<2048;i++) {
+    entry *e=tree+i;
+    SYSTEM_THREAD_INFORMATION *t;
+    DWORD code;
+    int tls;
+    if(!e->proc || !strstr(e->cmd,"_stunnel.conf")) continue;
+    tls=!_stricmp(e->name,"tstunnel.exe");
+    if((!tls && _stricmp(e->name,"sh.exe")) ||
+       !GetExitCodeProcess(e->proc,&code))
+      continue;
+    /* tid 0 records the process wait result, even if no threads remain. */
+    fprintf(out,"%.6f,%lu,0,%lu,0,0,%lu,0,0\n",at,e->id,code,
+            WaitForSingleObject(e->proc,0));
+    p=(SYSTEM_PROCESS_INFORMATION *)buf;
+    while((DWORD)(ULONG_PTR)p->UniqueProcessId!=e->id && p->NextEntryOffset)
+      p=(SYSTEM_PROCESS_INFORMATION *)((BYTE *)p+p->NextEntryOffset);
+    if((DWORD)(ULONG_PTR)p->UniqueProcessId==e->id) {
+      t=(SYSTEM_THREAD_INFORMATION *)(p+1);
+      for(j=0;j<p->NumberOfThreads;j++,t++) {
+        DWORD id=(DWORD)(ULONG_PTR)t->ClientId.UniqueThread;
+        int changed=0;
+        if(normal && tls && t->BasePriority==6) {
+          HANDLE h=OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION,
+                              FALSE,id);
+          if(h && GetProcessIdOfThread(h)==e->id &&
+             WaitForSingleObject(e->proc,0)==WAIT_TIMEOUT &&
+             GetThreadPriority(h)==THREAD_PRIORITY_LOWEST)
+            changed=SetThreadPriority(h,THREAD_PRIORITY_NORMAL) ? 1 : -1;
+          if(h) CloseHandle(h);
+        }
+        fprintf(out,"%.6f,%lu,%lu,%lu,%ld,%ld,%lu,%lu,%d\n",at,e->id,id,
+                code,t->BasePriority,t->Priority,t->ThreadState,t->WaitReason,
+                changed);
+      }
+    }
+  }
+}
+
 static void record(FILE *f, HANDLE job, DWORD pid, int create) {
   int i;
   if(create) {
     char path[2048];
     DWORD size = sizeof(path);
-    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                           FALSE, pid);
     BOOL member = FALSE;
     if(!p || !IsProcessInJob(p,job,&member) || !member) {
       if(p) CloseHandle(p);
@@ -139,7 +189,10 @@ int main(int argc, char **argv) {
   PROCESS_INFORMATION pi;
   HANDLE job,port;
   DWORD mask,code=255;
-  FILE *out=NULL;
+  FILE *out=NULL, *threads=NULL;
+  char *path=getenv("TLS_THREADS");
+  int normal=getenv("TLS_NORMAL")!=NULL;
+  double next=0;
   char *cmd=GetCommandLineA();
   int i;
   double end=-1;
@@ -155,6 +208,10 @@ int main(int argc, char **argv) {
   }
   while(*cmd==' '||*cmd=='\t') cmd++;
   CHECK(!fopen_s(&out,argv[2],"wb"));
+  if(path) {
+    CHECK(!fopen_s(&threads,path,"wb"));
+    fprintf(threads,"time,pid,tid,code,base,priority,state,reason,changed\n");
+  }
   fprintf(out,"pid,name,start_s,end_s,lifetime_s,user_s,kernel_s,status,ppid,birth_epoch,exit_epoch,cmd\n");
   query=(query_fn)(void (*)(void))GetProcAddress(GetModuleHandleA("ntdll.dll"),"NtQueryInformationProcess");
   mask=strtoul(argv[1],NULL,0);
@@ -198,6 +255,10 @@ int main(int argc, char **argv) {
       CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&cpu,sizeof(cpu),NULL));
       if(!cpu.ActiveProcesses) break;
     }
+    if(threads && now()>=next) {
+      sample(threads,normal);
+      next=now()+0.25;
+    }
     if((end>=0 && now()-end>12) || now()>3600) break;
   }
   CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&cpu,sizeof(cpu),NULL));
@@ -213,6 +274,7 @@ int main(int argc, char **argv) {
   fprintf(stderr,"\nJOBWATCH wall=%.6f drained=%.6f user=%.6f kernel=%.6f count=%lu seen=%lu missed=%lu active=%lu mask=%lu exit=%lu origin=%.6f\n",
           end>=0?end:now(),now(),cpu.TotalUserTime.QuadPart*1e-7,cpu.TotalKernelTime.QuadPart*1e-7,
           cpu.TotalProcesses,seen,missed,cpu.ActiveProcesses,mask,code,epoch(wallorigin));
+  if(threads) fclose(threads);
   fclose(out);
   CloseHandle(pi.hProcess); CloseHandle(port); CloseHandle(job);
   return cpu.ActiveProcesses?252:(int)code;
