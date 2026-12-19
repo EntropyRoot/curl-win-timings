@@ -1,4 +1,4 @@
-name: Windows pipe reader
+name: Windows pipe waits
 on:
   push:
     branches: [bench/pipe-reader]
@@ -9,9 +9,16 @@ on:
       - stop-times.patch
       - idle-wait.patch
       - reader.patch
+      - signal-once.patch
+      - shorter-log.patch
       - arm64-cases.txt
       - arm64-times.awk
   workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [signal, reader]
+        default: signal
 
 permissions:
   contents: read
@@ -26,7 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, x64]
-        order: [ABC, ACB, BAC, BCA, CAB, CBA]
+        order: >-
+          ${{ fromJSON(inputs.profile == 'reader'
+             && '["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"]'
+             || '["BEL", "BLE", "EBL", "ELB", "LBE", "LEB"]') }}
     defaults:
       run:
         shell: msys2 {0}

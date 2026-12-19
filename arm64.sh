@@ -37,6 +37,14 @@ deps() {
   bin/tstunnel -version
 }
 
+build_variant() {
+  git apply "../$1.patch"
+  test "$(git hash-object "$src")" = "$3"
+  cmake --build bld --config Debug --parallel 5 --target testdeps
+  cp "$server" "../$2.exe"
+  git apply -R "../$1.patch"
+}
+
 build() {
   local vc kits sdk cc bin inc lib
   local vswhere vs
@@ -84,23 +92,47 @@ build() {
   test "$(git hash-object "$src")" = 8db53b16dc6f7cd85e2d3225dcfb8ff8fa623627
   "${make[@]}" --target testdeps
   cp "$server" ../B.exe
-  # C applies on top of B. Only swap the server between runs.
-  git apply ../reader.patch
-  test "$(git hash-object "$src")" = 80db8be58cdd1e4ea48ddddddfcf0ce3a5011549
-  "${make[@]}" --target testdeps
-  cp "$server" ../C.exe
+  # All follow-ups apply on top of B.
+  local versions
+  if [[ $ORDER == *A* ]]; then
+    versions=(../A.exe ../B.exe ../C.exe)
+    build_variant reader C 80db8be58cdd1e4ea48ddddddfcf0ce3a5011549
+  else
+    versions=(../B.exe ../E.exe ../L.exe)
+    build_variant signal-once E 5c0cfd8a2cd2c3bbecf8262e88711f9b0e39d107
+    build_variant shorter-log L fbd03b2618799c7ca3cd040420089443b2d80027
+  fi
   sha256sum -c ../clients.sha256
-  git apply -R ../reader.patch
   git apply -R ../idle-wait.patch
   git diff --exit-code -- "$src"
   git apply ../stop-times.patch
-  if cmp -s ../A.exe ../B.exe || cmp -s ../A.exe ../C.exe || cmp -s ../B.exe ../C.exe; then
+  if [[ $(sha256sum "${versions[@]}" | cut -c1-64 | sort -u | wc -l) != 3 ]]; then
     echo 'Identical binaries'
     exit 1
   fi
-  file ../A.exe ../B.exe ../C.exe "${clients[@]}"
-  sha256sum ../A.exe ../B.exe ../C.exe "${clients[@]}"
+  file "${versions[@]}" "${clients[@]}"
+  sha256sum "${versions[@]}" "${clients[@]}"
   touch ../ready
+}
+
+# Count successful peeks for the same 32 commands and QUIT. No timing here.
+probe() {
+  local v log
+  for v in B E L; do
+    log="../results/full/probe-$v"
+    { printf 'PING\n%.0s' {1..32}; printf 'QUIT\n'; } |
+      "../$v.exe" sockfilt --bindonly --ipv4 --port 0 --pidfile probe.pid \
+        --logfile "$log.log" > "$log.out"
+    test "$(tr -d '\r' < "$log.out" | grep -cx PONG)" = 32
+    awk -v v="$v" '
+      /PeekNamedPipe len:/ { peek++ }
+      /data available, PIPE:/ { announced++ }
+      /Received (PING|QUIT) \(on stdin\)/ { commands++ }
+      END {
+        printf "%s commands=%d peeks=%d announced=%d\n", v, commands, peek, announced
+        if(commands != 33 || peek < commands) exit 1
+      }' "$log.log" || return 1
+  done
 }
 
 compare() {
@@ -147,6 +179,9 @@ compare() {
                END { printf "servers.exe CPU %.3fs (%d processes)\n", cpu, n }' "$log.csv"
     done
   done
+  if [[ $ORDER == *E* ]]; then
+    probe
+  fi
   return "$rc"
 }
 

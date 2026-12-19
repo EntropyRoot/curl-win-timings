@@ -1,0 +1,12 @@
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -536,8 +536,8 @@
+         }
+       }
+       /* there is some data available, stop waiting */
+-      logmsg("[select_ws_wait_thread] data available, PIPE: %p", handle);
+       SetEvent(signal);
++      break;
+     }
+     break;
+ 
