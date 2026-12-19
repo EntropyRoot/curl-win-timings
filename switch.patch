@@ -1,0 +1,39 @@
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -1251,6 +1251,7 @@
+   int arg = 1;
+   enum sockmode mode = PASSIVE_LISTEN; /* default */
+   const char *addr = NULL;
++  char bench[2];
+ 
+   pidname = ".sockfilt.pid";
+   serverlogfile = "log/sockfilt.log";
+@@ -1442,8 +1443,14 @@
+   }
+ 
+ #if defined(USE_WINSOCK) && !defined(CURL_WINDOWS_UWP)
+-  if(exit_event && GetFileType(GetStdHandle(STD_INPUT_HANDLE)) ==
+-     FILE_TYPE_PIPE) {
++  /* Refuse to time a silent fallback to the other mode. */
++  if(GetEnvironmentVariableA("SF_WAIT", bench, sizeof(bench)) != 1 ||
++     (bench[0] != 'B' && bench[0] != 'C')) {
++    logmsg("Missing SF_WAIT");
++    goto sockfilt_cleanup;
++  }
++  if(bench[0] == 'C' && exit_event &&
++     GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE) {
+     pipein.ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+     pipein.next = CreateEvent(NULL, FALSE, TRUE, NULL);
+     pipein.stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+@@ -1451,6 +1458,11 @@
+       pipein.thread = CreateThread(NULL, 0, read_pipe,
+                                    GetStdHandle(STD_INPUT_HANDLE), 0, NULL);
+   }
++  if(bench[0] == 'C' && !pipein.thread) {
++    logmsg("Could not start stdin reader");
++    goto sockfilt_cleanup;
++  }
++  logmsg("SF_WAIT %c", bench[0]);
+ #endif
+ 
+   do {

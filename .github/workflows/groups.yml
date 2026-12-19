@@ -1,0 +1,68 @@
+name: HTTP with and without FTP
+on:
+  push:
+    branches: [bench/pipe-reader]
+    paths:
+      - .github/workflows/groups.yml
+      - groups.sh
+      - roundtrip.py
+      - switch.patch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  groups:
+    if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
+    runs-on: windows-11-arm
+    name: groups-${{ matrix.first }}-${{ matrix.http }}-${{ matrix.mixed }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [http, mixed]
+        http: [BC, CB]
+        mixed: [BC, CB]
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CURL_CI: github
+      CURL_TEST_MIN: 1760
+      VCPKG_DISABLE_METRICS: '1'
+      DO_NOT_TRACK: '1'
+      ARCH: arm64
+      FIRST: ${{ matrix.first }}
+      HTTP_ORDER: ${{ matrix.http }}
+      MIXED_ORDER: ${{ matrix.mixed }}
+      ORDER: ABC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curl/curl
+          ref: d9b618c8f8840788405efa85ce33f2828f7359b6
+          path: curl
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: clangarm64
+          release: false
+          path-type: inherit
+          install: mingw-w64-clang-aarch64-libpsl perl unzip
+      - name: Dependencies
+        run: bash arm64.sh deps
+      - name: Build three servers
+        run: bash arm64.sh build
+      - name: Compare both modes in one binary
+        run: bash groups.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: groups-${{ matrix.first }}-${{ matrix.http }}-${{ matrix.mixed }}
+          path: results/groups
+          if-no-files-found: error
+          retention-days: 7
