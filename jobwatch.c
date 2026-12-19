@@ -4,7 +4,7 @@
    Wrap the test command in a single Windows Job and measure its descendants.
    Process times are in seconds. Missed short processes remain in job totals. */
 #define WIN32_LEAN_AND_MEAN
-#define _WIN32_WINNT 0x0601
+#define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +73,7 @@ static void record(FILE *f, HANDLE job, DWORD pid, int create) {
     }
   }
 }
+#include "counters.h"
 #define CHECK(x) do {if(!(x)) {fprintf(stderr,"jobwatch failure line %d err %lu\n",__LINE__,GetLastError());return 254;}} while(0)
 int main(int argc, char **argv) {
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
@@ -114,7 +115,13 @@ int main(int argc, char **argv) {
   CHECK(SetInformationJobObject(job,JobObjectAssociateCompletionPortInformation,&link,sizeof(link)));
   si.cb=sizeof(si);
   QueryPerformanceFrequency(&freq);
+  CHECK(prepare_counters());
   QueryPerformanceCounter(&origin);
+  if(samples) {
+    sample();
+    sampler = CreateThread(NULL,0,poll_cpu,NULL,0,NULL);
+    CHECK(sampler);
+  }
   CHECK(CreateProcessA(NULL,cmd,NULL,NULL,TRUE,CREATE_SUSPENDED,NULL,NULL,&si,&pi));
   if(!AssignProcessToJobObject(job,pi.hProcess)) {
     TerminateProcess(pi.hProcess,253);
@@ -142,6 +149,7 @@ int main(int argc, char **argv) {
     if((end>=0 && now()-end>12) || now()>3600) break;
   }
   CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&cpu,sizeof(cpu),NULL));
+  finish_counters();
   GetExitCodeProcess(pi.hProcess,&code);
   if(cpu.ActiveProcesses) {
     for(i=0;i<2048;i++) {
