@@ -1,12 +1,14 @@
-name: ARM64 server shutdown
+name: Windows pipe reader
 on:
   push:
-    branches: [bench/arm64-stop]
+    branches: [bench/pipe-reader]
     paths:
       - .github/workflows/arm64.yml
       - arm64.sh
       - jobwatch.c
       - stop-times.patch
+      - idle-wait.patch
+      - reader.patch
       - arm64-cases.txt
       - arm64-times.awk
   workflow_dispatch:
@@ -17,14 +19,14 @@ permissions:
 jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
-    runs-on: windows-11-arm
-    name: pair-${{ matrix.replica }}-${{ matrix.order }}
-    timeout-minutes: 40
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
+    name: run-${{ matrix.arch }}-${{ matrix.order }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        replica: [1, 2]
-        order: [AB, BA]
+        arch: [arm64, x64]
+        order: [ABC, ACB, BAC, BCA, CAB, CBA]
     defaults:
       run:
         shell: msys2 {0}
@@ -33,6 +35,7 @@ jobs:
       CURL_TEST_MIN: 1760
       VCPKG_DISABLE_METRICS: '1'
       DO_NOT_TRACK: '1'
+      ARCH: ${{ matrix.arch }}
       ORDER: ${{ matrix.order }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,13 +49,13 @@ jobs:
           persist-credentials: false
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: clangarm64
+          msystem: ${{ matrix.arch == 'arm64' && 'clangarm64' || 'clang64' }}
           release: false
           path-type: inherit
-          install: mingw-w64-clang-aarch64-libpsl perl unzip
+          install: mingw-w64-clang-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-libpsl perl unzip
       - name: Dependencies
         run: bash arm64.sh deps
-      - name: Build both servers
+      - name: Build three servers
         run: bash arm64.sh build
       - name: Full suite
         if: ${{ !cancelled() && hashFiles('ready') != '' }}
@@ -60,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: pair-${{ matrix.replica }}-${{ matrix.order }}-full
+          name: run-${{ matrix.arch }}-${{ matrix.order }}-full
           path: results/full
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7

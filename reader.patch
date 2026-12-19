@@ -1,0 +1,126 @@
+--- a/tests/server/sockfilt.c
++++ b/tests/server/sockfilt.c
+@@ -101,6 +101,54 @@
+ };
+ 
+ #if defined(_WIN32) && !defined(CURL_WINDOWS_UWP)
++/* A pipe cannot be used as a read-ready event. Keep one blocking reader
++   across socket wakeups. Only the holder of the buffer accesses its data. */
++static struct {
++  HANDLE thread, ready, next, stop;
++  DWORD size, pos, error;
++  unsigned char buf[BUFFER_SIZE];
++} pipein;
++
++static DWORD WINAPI read_pipe(void *handle)
++{
++  HANDLE events[2];
++  events[0] = pipein.stop;
++  events[1] = pipein.next;
++  while(WaitForMultipleObjects(2, events, FALSE, INFINITE) ==
++        WAIT_OBJECT_0 + 1) {
++    pipein.pos = 0;
++    pipein.error = ReadFile(handle, pipein.buf, sizeof(pipein.buf),
++                            &pipein.size, NULL) ? 0 : GetLastError();
++    SetEvent(pipein.ready);
++  }
++  return 0;
++}
++
++static void stop_pipe(void)
++{
++  if(pipein.thread) {
++    int tries;
++    SetEvent(pipein.stop);
++    /* Cancellation can race with entry to ReadFile. */
++    for(tries = 0; tries < 100; tries++) {
++      CancelSynchronousIo(pipein.thread);
++      if(WaitForSingleObject(pipein.thread, 10) == WAIT_OBJECT_0)
++        break;
++    }
++    if(tries == 100) {
++      logmsg("stdin reader still running at exit");
++      return; /* leave its handles valid until process exit */
++    }
++    CloseHandle(pipein.thread);
++  }
++  if(pipein.stop)
++    CloseHandle(pipein.stop);
++  if(pipein.next)
++    CloseHandle(pipein.next);
++  if(pipein.ready)
++    CloseHandle(pipein.ready);
++}
++
+ /*
+  * read-wrapper to support reading from stdin on Windows.
+  */
+@@ -117,6 +165,30 @@
+     return read(fd, buf, count);
+   }
+ 
++  if(pipein.thread) {
++    HANDLE events[2];
++    DWORD take;
++    if(!count)
++      return 0;
++    events[0] = exit_event;
++    events[1] = pipein.ready;
++    if(WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
++      return -1;
++    if(pipein.error) {
++      errno = (int)pipein.error;
++      return -1;
++    }
++    take = pipein.size - pipein.pos;
++    if(take > count)
++      take = (DWORD)count;
++    memcpy(buf, pipein.buf + pipein.pos, take);
++    pipein.pos += take;
++    if(pipein.pos == pipein.size) {
++      ResetEvent(pipein.ready);
++      SetEvent(pipein.next);
++    }
++    return take;
++  }
+   if(GetConsoleMode(handle, &mode)) {
+     success = ReadConsole(handle, buf, curlx_uztoul(count), &rcount, NULL);
+   }
+@@ -675,7 +747,9 @@
+     /* only wait for events for which we actually care */
+     if(wsaevents.lNetworkEvents) {
+       data[nfd].fd = fd;
+-      if(fd == fileno(stdin)) {
++      if(fd == fileno(stdin) && pipein.thread)
++        handles[nfd++] = pipein.ready;
++      else if(fd == fileno(stdin)) {
+         signal = CreateEvent(NULL, TRUE, FALSE, NULL);
+         if(signal) {
+           handle = GetStdHandle(STD_INPUT_HANDLE);
+@@ -1367,11 +1441,26 @@
+     }
+   }
+ 
++#if defined(USE_WINSOCK) && !defined(CURL_WINDOWS_UWP)
++  if(exit_event && GetFileType(GetStdHandle(STD_INPUT_HANDLE)) ==
++     FILE_TYPE_PIPE) {
++    pipein.ready = CreateEvent(NULL, TRUE, FALSE, NULL);
++    pipein.next = CreateEvent(NULL, FALSE, TRUE, NULL);
++    pipein.stop = CreateEvent(NULL, TRUE, FALSE, NULL);
++    if(pipein.ready && pipein.next && pipein.stop)
++      pipein.thread = CreateThread(NULL, 0, read_pipe,
++                                   GetStdHandle(STD_INPUT_HANDLE), 0, NULL);
++  }
++#endif
++
+   do {
+     juggle_again = juggle(&msgsock, sock, &mode);
+   } while(juggle_again);
+ 
+ sockfilt_cleanup:
++#if defined(USE_WINSOCK) && !defined(CURL_WINDOWS_UWP)
++  stop_pipe();
++#endif
+ 
+   if((msgsock != sock) && (msgsock != CURL_SOCKET_BAD))
+     sclose(msgsock);
