@@ -32,7 +32,7 @@ awk -F, 'NR > 1 {
     delayed[$1,$3]+=$4
   }
   END {
-    split("A B C Y Z", v)
+    split("A B C Y Z", v, " ")
     for(i = 1; i <= 5; i++) {
       name=v[i] ".exe"
       for(size = 0; size <= 1; size++) {
