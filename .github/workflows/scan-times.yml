@@ -1,0 +1,29 @@
+name: Windows scan timings
+on:
+  push:
+    branches: [bench/pipe-counters]
+    paths:
+      - .github/workflows/scan-times.yml
+      - scan.ps1
+      - scan.sh
+      - jobwatch.c
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-11-arm, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check timing counters
+        shell: powershell
+        run: .\scan.ps1
