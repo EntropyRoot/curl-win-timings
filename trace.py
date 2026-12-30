@@ -18,6 +18,8 @@ def instrument(directory):
     # This side channel does not flush the controller's buffered STDOUT.
     # Trace the worker before calling into server cleanup and after it returns.
     change("processhelp.pm", [
+        ("                    my $pwsh;", """                    ci_mark("taskinfo", $pid) if $ci_trace;
+                    my $pwsh;"""),
         ("my $has_win32_process;", r'''my $has_win32_process;
 our $ci_trace;
 sub ci_mark {
@@ -64,6 +66,10 @@ citest_finishtestrun();'''),
 runtimestats($lasttest);''')
     ])
     change("runner.pm", [
+        ("        ($cmdres, $dumped_core) = normalize_cmdres(runclient($CMDLINE));", f"""        my $wire = runclient($CMDLINE);
+        ($cmdres, $dumped_core) = normalize_cmdres($wire);
+        {mark}("wire", $testnum, $wire, $cmdres) if $cmdres == 127 || $cmdres >= 1000 ||
+            $testnum == 2643 || $testnum == 3105 || $testnum == 4999;"""),
         ("    my $error = stopservers($verbose);", f'''    local $processhelp::ci_trace = 1;
     {mark}("stop-enter", $LOGDIR);
     my $error = stopservers($verbose);

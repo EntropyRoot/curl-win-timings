@@ -11,6 +11,9 @@ import sys
 import threading
 import time
 
+import metrics
+from native_exits import Exits
+
 
 class Process(C.Structure):
     _fields_ = [('size', W.DWORD), ('usage', W.DWORD), ('pid', W.DWORD),
@@ -64,6 +67,26 @@ def main():
                 print(text, flush=True)
 
         report('begin ' + os.environ.get('TOOLCHAIN', 'local'))
+        report(metrics.session() + ' ' + metrics.counters() + ' win32k243=' + metrics.heap_warning())
+        try:
+            native = Exits(q)
+        except OSError as exc:
+            native = None
+            report('observer unavailable ' + str(exc.winerror))
+        anomalies = collections.Counter()
+        probes = None
+
+        def sample():
+            if native:
+                report(native.state())
+            report(metrics.counters() + ' win32k243=' + metrics.heap_warning())
+
+        def trigger():
+            nonlocal probes
+            if probes is None:
+                probes = threading.Thread(target=metrics.probes, args=(q,), daemon=True)
+                probes.start()
+                sample()
         p = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for label, stream in [('out', p.stdout), ('err', p.stderr)]:
             threading.Thread(target=readlines, args=(stream, label, q), daemon=True).start()
@@ -84,14 +107,15 @@ def main():
                 if rc is not None:
                     exited = now
                     report(f'cmake exit={rc} streams={openstreams}')
-            if rc is not None and not openstreams:
+            if rc is not None and not openstreams and now - exited > 0.3 and q.empty():
                 break
             if (exited is not None and now - exited > 45) or now - begin > 500:
                 report(f'deadline cmake={rc} open={openstreams} active={active} last={stages}')
                 return 124
-            if now - last >= (5 if phase == 'stop' or now - progress > 16 else 20):
+            if now - last >= (1 if phase == 'stop' else 5 if now - progress > 16 or count > 1800 else 20):
                 last = now
                 report(f'status phase={phase} completed={count}/{total} idle={now-progress:.2f} active={active} cmake={rc}')
+                sample()
                 if now - progress > 14 or phase == 'stop':
                     procs = children(p.pid)
                     report(f'last worker events {stages}')
@@ -100,6 +124,22 @@ def main():
             try:
                 channel, line = q.get(timeout=0.25)
             except queue.Empty:
+                continue
+            if channel == 'diagnostic':
+                report(line)
+                continue
+            if channel == 'native':
+                stamp, pid, name, code = line.split()
+                val = int(code, 16)
+                exceptional = val >= 0x80000000 or val == 127
+                if exceptional:
+                    anomalies[(name, code)] += 1
+                seen = anomalies[(name, code)]
+                show = exceptional and (seen <= 3 or seen % 25 == 0)
+                report('native ' + line + (' x' + str(seen) if show else ''), show)
+                if (val in (0xc0000142, 0xc0000135) or
+                        (val >= 0x80000000 and name in ('curl.exe', 'libtests.exe', 'units.exe'))):
+                    trigger()
                 continue
             if line is None:
                 openstreams -= 1
@@ -114,7 +154,14 @@ def main():
                     continue
                 show = event in {'controller', 'runner', 'end-loop', 'get-stop', 'got-stop',
                                  'stop-enter', 'stop-leave', 'remaining', 'close', 'shutdown', 'results'}
-                if event == 'controller':
+                if event == 'wire':
+                    if fields[-1] == '127':
+                        anomalies['wire127'] += 1
+                        trigger()
+                    show = fields[0] in ('2643', '3105', '4999') or anomalies['wire127'] <= 4
+                elif event == 'taskinfo':
+                    show = True
+                elif event == 'controller':
                     phase = 'tests'
                     total = int(fields[-1])
                 elif event in ('dispatch', 'run') and len(fields) >= 2:
@@ -124,7 +171,10 @@ def main():
                     progress = now
                     active.pop(fields[0], None)
                     unique[fields[2]] += 1
-                    show = fields[1] in ('2643', '3555', '5026') or fields[2] == '1'
+                    if fields[2] == '1':
+                        trigger()
+                    show = (fields[1] in ('2643', '3555', '5026', '4999', '3105') or
+                            (fields[2] == '1' and unique['1'] <= 6))
                 elif event == 'end-loop':
                     active.clear()
                     phase = 'stop'
@@ -135,6 +185,9 @@ def main():
                 if phase == 'stop':
                     stages[rid] = event + args
                 report(match[0], show)
+                if event == 'end-loop':
+                    sample()
+                    last = now
                 continue
             if line.startswith(('TESTDONE:', '* Jobs:', '* Seed:', '* System:', '* Perl:',
                                 '* Args:', 'TESTFAIL:', 'FAIL: ', 'runtests.pl internal state:',
@@ -149,6 +202,8 @@ def main():
                 if re.match(r'test (2643|3555|5026) ', previous) and ' OK (' in line:
                     report(line)
                 previous = line
+        sample()
+        report('anomalies ' + str(dict(anomalies)))
         report(f'end completed={count}/{total} results={dict(unique)} exit={rc}')
         return rc
 

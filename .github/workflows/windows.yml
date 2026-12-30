@@ -2,7 +2,7 @@
 # Copyright (C) Viktor Szakats
 # SPDX-License-Identifier: curl
 name: Windows timings
-run-name: Windows test completion, paired builds
+run-name: Windows test completion, two copies of the unchanged base
 on:
   workflow_dispatch:
     inputs:
@@ -17,15 +17,15 @@ permissions:
 jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.ref == 'refs/heads/diagnostics/windows-24784'
-    name: ${{ matrix.build }} / ${{ matrix.order }}
+    name: ${{ matrix.build }} / baseline twice
     runs-on: ${{ matrix.build == 'msvc' && 'windows-2025' || 'windows-2022' }}
-    timeout-minutes: 27
+    timeout-minutes: 16
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         build: ${{ fromJSON(inputs.target == 'msvc' && '["msvc"]' || inputs.target == 'gnutls' && '["gnutls"]' || '["msvc","gnutls"]') }}
-        order: [AB, BA]
+        order: [AB]
     env:
       CURL_CI: github
       CURL_TEST_MIN: '1760'
@@ -48,14 +48,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: curl/curl
-          ref: 2e62ada82872d13455b4f6b58866bbb4adf60368
+          ref: 894d5fa9d22150d35f36977a4209f9497932f334
           path: B
           persist-credentials: false
       - name: Check revisions and add the same trace points
         shell: pwsh
         run: |
           if ((git -C A rev-parse 'HEAD^{tree}') -ne 'bbf8a2eeaf10eec6df028cba1df917be0f364e21') {throw 'Unexpected baseline'}
-          if ((git -C B rev-parse 'HEAD^{tree}') -ne '0ab37408ac257cc47b8330c0ca837104a2ab97b4') {throw 'Unexpected head'}
+          if ((git -C B rev-parse 'HEAD^{tree}') -ne 'bbf8a2eeaf10eec6df028cba1df917be0f364e21') {throw 'Unexpected second baseline'}
           "PROBE_PYTHON=$((Get-Command python.exe).Source)" >> $env:GITHUB_ENV
           python trace.py A B
           if ($LASTEXITCODE) {throw 'Trace setup failed'}
@@ -111,7 +111,7 @@ jobs:
             mingw-w64-clang-x86_64-wolfssl
             mingw-w64-clang-x86_64-gnutls
             mingw-w64-clang-x86_64-libssh
-      - name: Build both versions
+      - name: Build both baseline copies
         id: build_ready
         shell: msys2 {0}
         run: |
@@ -128,6 +128,14 @@ jobs:
         shell: msys2 {0}
         timeout-minutes: 9
         run: bash suite.sh "${PAIR:0:1}"
+      - name: Preserve first trace before starting the second copy
+        if: ${{ !cancelled() && steps.build_ready.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: first-${{ matrix.build }}
+          path: results/A.txt
+          retention-days: 7
+          if-no-files-found: warn
       - name: Second suite
         if: ${{ !cancelled() && steps.build_ready.outcome == 'success' }}
         shell: msys2 {0}
