@@ -3,7 +3,14 @@
 # SPDX-License-Identifier: curl
 name: Windows timings
 run-name: Windows test completion, paired builds
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Toolchain to exercise
+        type: choice
+        options: [both, msvc, gnutls]
+        default: both
 permissions:
   contents: read
 
@@ -11,19 +18,14 @@ jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.ref == 'refs/heads/diagnostics/windows-24784'
     name: ${{ matrix.build }} / ${{ matrix.order }}
-    runs-on: ${{ matrix.image }}
+    runs-on: ${{ matrix.build == 'msvc' && 'windows-2025' || 'windows-2022' }}
     timeout-minutes: 27
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        build: [msvc, gnutls]
+        build: ${{ fromJSON(inputs.target == 'msvc' && '["msvc"]' || inputs.target == 'gnutls' && '["gnutls"]' || '["msvc","gnutls"]') }}
         order: [AB, BA]
-        include:
-          - build: msvc
-            image: windows-2025
-          - build: gnutls
-            image: windows-2022
     env:
       CURL_CI: github
       CURL_TEST_MIN: '1760'
@@ -73,7 +75,7 @@ jobs:
             curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 120 --retry 3 \
               https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip -o openssh.zip
             echo "$OPENSSH_WINDOWS_SHA256_WIN64  openssh.zip" | sha256sum -c -
-            unzip -q openssh.zip -d /c/
+            7z x -y -oC:/ openssh.zip >/dev/null
           fi
       - if: matrix.build == 'msvc'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
