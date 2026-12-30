@@ -1,58 +1,141 @@
+# Windows test-runner experiment. Setup adapted from curl/curl at 894d5fa9.
+# Copyright (C) Viktor Szakats
+# SPDX-License-Identifier: curl
 name: Windows timings
-run-name: ${{ inputs.profile }} / ${{ inputs.revision }} / ${{ inputs.order }} / mask ${{ inputs.mask }}
-on:
-  workflow_dispatch:
-    inputs:
-      profile:
-        type: choice
-        options: [stops, focus, suite, pipe, pipe-vc, cohort, signals, runtime, affinity, legacy, legacy-cohort, legacy-signals, compatible, coverage, omissions, pop3, matched, sampled, remaining]
-        default: stops
-      revision:
-        type: choice
-        options: [run5, dec15, parent, dec15b]
-        default: run5
-      order:
-        type: choice
-        options: [ab, ba]
-        default: ab
-      mask:
-        type: choice
-        options: ['3', '5', '0']
-        default: '3'
-
+run-name: Windows test completion, paired builds
+on: workflow_dispatch
 permissions:
   contents: read
 
 jobs:
-  timings:
-    if: github.repository == 'EntropyRoot/curl-win-timings' && github.event.repository.private == false
-    runs-on: windows-2022
-    timeout-minutes: 85
+  compare:
+    if: github.repository == 'EntropyRoot/curl-win-timings' && github.ref == 'refs/heads/diagnostics/windows-24784'
+    name: ${{ matrix.build }} / ${{ matrix.order }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 27
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        build: [msvc, gnutls]
+        order: [AB, BA]
+        include:
+          - build: msvc
+            image: windows-2025
+          - build: gnutls
+            image: windows-2022
     env:
-      PROFILE: ${{ inputs.profile }}
-      REVISION: ${{ inputs.revision }}
-      ORDER: ${{ inputs.order }}
-      MASK: ${{ inputs.mask }}
+      CURL_CI: github
+      CURL_TEST_MIN: '1760'
+      CURL_TEST_SSH_KEYALGO: ed25519
+      DO_NOT_TRACK: '1'
+      TOOLCHAIN: ${{ matrix.build }}
+      PAIR: ${{ matrix.order }}
+      OPENSSH_WINDOWS_SHA256_WIN64: b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957
+      STUNNEL_SHA256: 357809c7e757a7ffd0ed41b812e8b1f6db9f7935f3cefc3a8e0f4ea15040a744
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Runner and toolchain
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: curl/curl
+          ref: 894d5fa9d22150d35f36977a4209f9497932f334
+          path: A
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: curl/curl
+          ref: 2e62ada82872d13455b4f6b58866bbb4adf60368
+          path: B
+          persist-credentials: false
+      - name: Check revisions and add the same trace points
         shell: pwsh
         run: |
-          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber
-          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
-          git --version
-          cmake --version
-          ninja --version
-          python --version
-          & 'C:\Program Files\Git\usr\bin\perl.exe' -V:version -V:osname
-      - name: Build and test
-        run: python -u bench.py "$env:PROFILE" "$env:REVISION" "$env:ORDER" "$env:MASK"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: always()
+          if ((git -C A rev-parse 'HEAD^{tree}') -ne 'bbf8a2eeaf10eec6df028cba1df917be0f364e21') {throw 'Unexpected baseline'}
+          if ((git -C B rev-parse 'HEAD^{tree}') -ne '0ab37408ac257cc47b8330c0ca837104a2ab97b4') {throw 'Unexpected head'}
+          "PROBE_PYTHON=$((Get-Command python.exe).Source)" >> $env:GITHUB_ENV
+          python trace.py A B
+          if ($LASTEXITCODE) {throw 'Trace setup failed'}
+          git -C A diff --stat
+          git -C B diff --stat
+          New-Item -ItemType Directory -Path results | Out-Null
+      - name: Pinned stunnel and OpenSSH for the test servers
+        shell: bash
+        run: |
+          set -eu
+          curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 120 --retry 3 \
+            https://www.stunnel.org/archive/5.x/stunnel-5.83-win64-installer.exe -o installer.bin
+          echo "$STUNNEL_SHA256  installer.bin" | sha256sum -c -
+          7z x -y -oC:/my-stunnel installer.bin >/dev/null
+          /c/my-stunnel/bin/tstunnel -version
+          if [ "$TOOLCHAIN" = gnutls ]; then
+            curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 120 --retry 3 \
+              https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip -o openssh.zip
+            echo "$OPENSSH_WINDOWS_SHA256_WIN64  openssh.zip" | sha256sum -c -
+            unzip -q openssh.zip -d /c/
+          fi
+      - if: matrix.build == 'msvc'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
         with:
-          name: timings-${{ inputs.profile }}-${{ inputs.order }}
-          path: results/
-          if-no-files-found: warn
+          msystem: ucrt64
+          release: false
+          path-type: inherit
+          install: >-
+            perl
+            mingw-w64-ucrt-x86_64-libpsl
+            mingw-w64-ucrt-x86_64-brotli
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libssh2
+            mingw-w64-ucrt-x86_64-nghttp2
+            mingw-w64-ucrt-x86_64-nghttp3
+            mingw-w64-ucrt-x86_64-ngtcp2
+      - if: matrix.build == 'gnutls'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        with:
+          msystem: clang64
+          install: >-
+            perl diffutils unzip
+            mingw-w64-clang-x86_64-cc
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-autotools
+            mingw-w64-clang-x86_64-libpsl
+            mingw-w64-clang-x86_64-libssh2
+            mingw-w64-clang-x86_64-c-ares
+            mingw-w64-clang-x86_64-nghttp3
+            mingw-w64-clang-x86_64-ngtcp2
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-wolfssl
+            mingw-w64-clang-x86_64-gnutls
+            mingw-w64-clang-x86_64-libssh
+      - name: Build both versions
+        id: build_ready
+        shell: msys2 {0}
+        run: |
+          set -e
+          uname -a
+          perl -V:version -V:osname
+          for arm in A B; do
+            (cd "$arm" && bash ../prepare.sh)
+          done
+          if [ "$TOOLCHAIN" = msvc ]; then
+            pacman --noconfirm --noprogressbar --sync --needed openssh
+          fi
+      - name: First suite
+        shell: msys2 {0}
+        timeout-minutes: 9
+        run: bash suite.sh "${PAIR:0:1}"
+      - name: Second suite
+        if: ${{ !cancelled() && steps.build_ready.outcome == 'success' }}
+        shell: msys2 {0}
+        timeout-minutes: 9
+        run: bash suite.sh "${PAIR:1:1}"
+      - name: Save diagnostic events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: trace-${{ matrix.build }}-${{ matrix.order }}
+          path: results/*.txt
           retention-days: 7
+          if-no-files-found: warn
