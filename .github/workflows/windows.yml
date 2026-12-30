@@ -1,40 +1,97 @@
-# Windows test-runner experiment. Setup adapted from curl/curl at 894d5fa9.
+# Test timing experiment adapted from curl/curl .github/workflows/windows.yml at 082d2ee1.
 # Copyright (C) Viktor Szakats
 # SPDX-License-Identifier: curl
 name: Windows timings
-run-name: Windows test completion, two copies of the unchanged base
+run-name: Windows test-ci on a fixed build per architecture
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        description: Toolchain to exercise
-        type: choice
-        options: [both, msvc, gnutls]
-        default: both
 permissions:
   contents: read
 
 jobs:
   compare:
     if: github.repository == 'EntropyRoot/curl-win-timings' && github.ref == 'refs/heads/diagnostics/windows-24784'
-    name: ${{ matrix.build }} / baseline twice
-    runs-on: ${{ matrix.build == 'msvc' && 'windows-2025' || 'windows-2022' }}
-    timeout-minutes: 16
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        build: ${{ fromJSON(inputs.target == 'msvc' && '["msvc"]' || inputs.target == 'gnutls' && '["gnutls"]' || '["msvc","gnutls"]') }}
-        order: [AB]
+    name: MSVC ${{ matrix.arch }} ${{ matrix.name }} / ${{ matrix.order }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: msys2 {0}
     env:
       CURL_CI: github
       CURL_TEST_MIN: '1760'
       CURL_TEST_SSH_KEYALGO: ed25519
+      CURL_TEST_NO_TASKKILL: '1'
       DO_NOT_TRACK: '1'
-      TOOLCHAIN: ${{ matrix.build }}
-      PAIR: ${{ matrix.order }}
-      OPENSSH_WINDOWS_SHA256_WIN64: b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957
-      STUNNEL_SHA256: 357809c7e757a7ffd0ed41b812e8b1f6db9f7935f3cefc3a8e0f4ea15040a744
+      VCPKG_DISABLE_METRICS: '1'
+      MATRIX_ARCH: ${{ matrix.arch }}
+      MATRIX_PLAT: ${{ matrix.plat }}
+      MATRIX_INSTALL_VCPKG: ${{ matrix.install-vcpkg }}
+      ORDER: ${{ matrix.order }}
+      PAIR_SEED: ${{ matrix.seed }}
+      MIN_TESTS: ${{ matrix.minimum }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: 'OpenSSL'
+            order: 'BAAB'
+            seed: '257416'
+            minimum: '1860'
+            install-msys2: >-
+              perl
+              mingw-w64-ucrt-x86_64-brotli
+              mingw-w64-ucrt-x86_64-zstd
+              mingw-w64-ucrt-x86_64-openssl
+              mingw-w64-ucrt-x86_64-libssh2
+              mingw-w64-ucrt-x86_64-nghttp2
+              mingw-w64-ucrt-x86_64-nghttp3
+              mingw-w64-ucrt-x86_64-ngtcp2
+            arch: 'x64'
+            env: 'ucrt-x86_64'
+            plat: 'windows'
+            image: 'windows-2025'
+            config: >-
+              -DENABLE_DEBUG=ON
+              -DCURL_USE_OPENSSL=ON -DUSE_NGTCP2=ON
+              -DOPENSSL_INCLUDE_DIR=/ucrt64/include
+              -DSSL_EAY_DEBUG=/ucrt64/lib/libssl.dll.a
+              -DSSL_EAY_RELEASE=/ucrt64/lib/libssl.dll.a
+              -DLIB_EAY_DEBUG=/ucrt64/lib/libcrypto.dll.a
+              -DLIB_EAY_RELEASE=/ucrt64/lib/libcrypto.dll.a
+              -DUSE_WIN32_IDN=ON -DUSE_SSLS_EXPORT=ON
+              -DBROTLI_INCLUDE_DIR=/ucrt64/include
+              -DBROTLICOMMON_LIBRARY=/ucrt64/lib/libbrotlicommon.dll.a
+              -DBROTLIDEC_LIBRARY=/ucrt64/lib/libbrotlidec.dll.a
+              -DZSTD_INCLUDE_DIR=/ucrt64/include
+              -DZSTD_LIBRARY=/ucrt64/lib/libzstd.dll.a
+              -DLIBSSH2_INCLUDE_DIR=/ucrt64/include
+              -DLIBSSH2_LIBRARY=/ucrt64/lib/libssh2.dll.a
+              -DNGHTTP2_INCLUDE_DIR=/ucrt64/include
+              -DNGHTTP2_LIBRARY=/ucrt64/lib/libnghttp2.dll.a
+              -DNGHTTP3_INCLUDE_DIR=/ucrt64/include
+              -DNGHTTP3_LIBRARY=/ucrt64/lib/libnghttp3.dll.a
+              -DNGTCP2_INCLUDE_DIR=/ucrt64/include
+              -DNGTCP2_LIBRARY=/ucrt64/lib/libngtcp2.dll.a
+              -DNGTCP2_CRYPTO_OSSL_LIBRARY=/ucrt64/lib/libngtcp2_crypto_ossl.dll.a
+              -DCURL_CA_NATIVE=ON
+              -DUSE_PROXY_HTTP3=ON
+          - name: 'Schannel Unicode'
+            order: 'ABBA'
+            seed: '261388'
+            minimum: '1850'
+            install-msys2: 'perl unzip'
+            install-vcpkg: 'zlib libssh2[core,zlib]'
+            arch: 'arm64'
+            env: 'clang-aarch64'
+            plat: 'windows'
+            image: 'windows-11-arm'
+            config: >-
+              -DENABLE_DEBUG=ON
+              -DCURL_USE_SCHANNEL=ON
+              -DUSE_WIN32_IDN=ON -DENABLE_UNICODE=ON -DUSE_SSLS_EXPORT=ON
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,110 +99,111 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: curl/curl
-          ref: 894d5fa9d22150d35f36977a4209f9497932f334
-          path: A
+          ref: 082d2ee122d17d9d3cd75b3ff1fedf335e8dbdbb
+          path: c
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: curl/curl
-          ref: 894d5fa9d22150d35f36977a4209f9497932f334
-          path: B
-          persist-credentials: false
-      - name: Check revisions and add the same trace points
-        shell: pwsh
-        run: |
-          if ((git -C A rev-parse 'HEAD^{tree}') -ne 'bbf8a2eeaf10eec6df028cba1df917be0f364e21') {throw 'Unexpected baseline'}
-          if ((git -C B rev-parse 'HEAD^{tree}') -ne 'bbf8a2eeaf10eec6df028cba1df917be0f364e21') {throw 'Unexpected second baseline'}
-          "PROBE_PYTHON=$((Get-Command python.exe).Source)" >> $env:GITHUB_ENV
-          python trace.py A B
-          if ($LASTEXITCODE) {throw 'Trace setup failed'}
-          git -C A diff --stat
-          git -C B diff --stat
-          New-Item -ItemType Directory -Path results | Out-Null
-      - name: Pinned stunnel and OpenSSH for the test servers
+      - name: Install stunnel 5.83
         shell: bash
+        timeout-minutes: 4
         run: |
-          set -eu
+          set -eo pipefail
           curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 120 --retry 3 \
             https://www.stunnel.org/archive/5.x/stunnel-5.83-win64-installer.exe -o installer.bin
-          echo "$STUNNEL_SHA256  installer.bin" | sha256sum -c -
+          echo '357809c7e757a7ffd0ed41b812e8b1f6db9f7935f3cefc3a8e0f4ea15040a744  installer.bin' | sha256sum -c -
           7z x -y -oC:/my-stunnel installer.bin >/dev/null
           /c/my-stunnel/bin/tstunnel -version
-          if [ "$TOOLCHAIN" = gnutls ]; then
-            curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 120 --retry 3 \
-              https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip -o openssh.zip
-            echo "$OPENSSH_WINDOWS_SHA256_WIN64  openssh.zip" | sha256sum -c -
-            7z x -y -oC:/ openssh.zip >/dev/null
-          fi
-      - if: matrix.build == 'msvc'
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: ucrt64
+          msystem: ${{ matrix.arch == 'arm64' && 'clangarm64' || 'ucrt64' }}
           release: false
+          cache: true
           path-type: inherit
           install: >-
-            perl
-            mingw-w64-ucrt-x86_64-libpsl
-            mingw-w64-ucrt-x86_64-brotli
-            mingw-w64-ucrt-x86_64-zstd
-            mingw-w64-ucrt-x86_64-openssl
-            mingw-w64-ucrt-x86_64-libssh2
-            mingw-w64-ucrt-x86_64-nghttp2
-            mingw-w64-ucrt-x86_64-nghttp3
-            mingw-w64-ucrt-x86_64-ngtcp2
-      - if: matrix.build == 'gnutls'
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
-        with:
-          msystem: clang64
-          install: >-
-            perl diffutils unzip
-            mingw-w64-clang-x86_64-cc
-            mingw-w64-clang-x86_64-cmake
-            mingw-w64-clang-x86_64-autotools
-            mingw-w64-clang-x86_64-libpsl
-            mingw-w64-clang-x86_64-libssh2
-            mingw-w64-clang-x86_64-c-ares
-            mingw-w64-clang-x86_64-nghttp3
-            mingw-w64-clang-x86_64-ngtcp2
-            mingw-w64-clang-x86_64-openssl
-            mingw-w64-clang-x86_64-wolfssl
-            mingw-w64-clang-x86_64-gnutls
-            mingw-w64-clang-x86_64-libssh
-      - name: Build both baseline copies
-        id: build_ready
-        shell: msys2 {0}
+            mingw-w64-${{ matrix.env }}-libpsl
+            ${{ matrix.install-msys2 }}
+      - name: Check both variants on the pinned tree
         run: |
           set -e
-          uname -a
-          perl -V:version -V:osname
-          for arm in A B; do
-            (cd "$arm" && bash ../prepare.sh)
-          done
-          if [ "$TOOLCHAIN" = msvc ]; then
-            pacman --noconfirm --noprogressbar --sync --needed openssh
+          perl -c bench24784/measure.pl
+          bash bench24784/slot.sh 1 --check
+          bash bench24784/slot.sh 2 --check
+          bash bench24784/slot.sh 3 --check
+          bash bench24784/slot.sh 4 --check
+          cd c
+          git show HEAD:tests/servers.pm > tests/servers.pm
+      - name: Build ARM64 dependencies
+        if: matrix.install-vcpkg
+        timeout-minutes: 12
+        run: vcpkg x-set-installed ${MATRIX_INSTALL_VCPKG} --triplet="${MATRIX_ARCH}-${MATRIX_PLAT}"
+      - name: Build curl and test programs once
+        env:
+          MATRIX_CONFIG: ${{ matrix.config }}
+        timeout-minutes: 10
+        run: bash bench24784/build.sh
+      - name: Install test dependencies
+        id: ready
+        timeout-minutes: 4
+        run: |
+          set -eo pipefail
+          if [ "$MATRIX_ARCH" = arm64 ]; then
+            cd /c
+            curl --disable -fsSL --proto-redir =https --connect-timeout 15 --max-time 90 --retry 3 \
+              https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-ARM64.zip -o openssh.zip
+            echo 'd2b1928225479fec9e0c938f527fdb5ed676446cca1bbcc5af84aca1f272842e  openssh.zip' | sha256sum -c -
+            unzip -qo openssh.zip
+            test -f OpenSSH-ARM64/sshd.exe
+          else
+            /usr/bin/pacman --noconfirm --noprogressbar --sync --needed openssh
           fi
-      - name: First suite
-        shell: msys2 {0}
-        timeout-minutes: 9
-        run: bash suite.sh "${PAIR:0:1}"
-      - name: Preserve first trace before starting the second copy
-        if: ${{ !cancelled() && steps.build_ready.outcome == 'success' }}
+
+      - name: Test sample 1
+        id: sample1
+        timeout-minutes: 10
+        run: bash bench24784/slot.sh 1
+      - name: Save sample 1
+        if: ${{ !cancelled() && steps.sample1.outcome != 'skipped' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: first-${{ matrix.build }}
-          path: results/A.txt
+          name: timing-${{ matrix.arch }}-1
+          path: results/1*
           retention-days: 7
           if-no-files-found: warn
-      - name: Second suite
-        if: ${{ !cancelled() && steps.build_ready.outcome == 'success' }}
-        shell: msys2 {0}
-        timeout-minutes: 9
-        run: bash suite.sh "${PAIR:1:1}"
-      - name: Save diagnostic events
-        if: ${{ !cancelled() }}
+
+      - name: Test sample 2
+        id: sample2
+        timeout-minutes: 10
+        run: bash bench24784/slot.sh 2
+      - name: Save sample 2
+        if: ${{ !cancelled() && steps.sample2.outcome != 'skipped' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: trace-${{ matrix.build }}-${{ matrix.order }}
-          path: results/*.txt
+          name: timing-${{ matrix.arch }}-2
+          path: results/2*
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Test sample 3
+        id: sample3
+        timeout-minutes: 10
+        run: bash bench24784/slot.sh 3
+      - name: Save sample 3
+        if: ${{ !cancelled() && steps.sample3.outcome != 'skipped' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: timing-${{ matrix.arch }}-3
+          path: results/3*
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Test sample 4
+        id: sample4
+        timeout-minutes: 10
+        run: bash bench24784/slot.sh 4
+      - name: Save sample 4
+        if: ${{ !cancelled() && steps.sample4.outcome != 'skipped' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: timing-${{ matrix.arch }}-4
+          path: results/4*
           retention-days: 7
           if-no-files-found: warn

@@ -1,0 +1,107 @@
+diff --git a/tests/servers.pm b/tests/servers.pm
+--- a/tests/servers.pm
++++ b/tests/servers.pm
+@@ -326,7 +326,7 @@
+ # Return the pids (yes plural) of the new child process to the parent.
+ #
+ sub startnew {
+-    my ($cmd, $pidfile, $timeout, $fakepidfile) = @_;
++    my ($cmd, $pidfile, $timeout, $fakepidfile, $portfile) = @_;
+ 
+     logmsg "startnew: $cmd\n" if($verbose);
+ 
+@@ -370,6 +370,7 @@
+         }
+     }
+ 
++    my $ticks = $portfile ? 10 : 0;
+     my $pid2 = 0;
+     my $count = $timeout;
+     while($count--) {
+@@ -390,7 +391,20 @@
+             # waiting.
+             $count >>= 2;
+         }
+-        sleep(1);
++        # These servers publish their port once the socket is ready. Check
++        # sooner during the first second, keeping the normal timeout if the
++        # pidfile turns out to be stale.
++        if($ticks && $count == $timeout - 1) {
++            while($ticks) {
++                Time::HiRes::sleep(0.1);
++                --$ticks;
++                last if(!$pid2 && -s $portfile && -s $pidfile);
++            }
++            redo if($ticks);
++        }
++        else {
++            sleep(1);
++        }
+     }
+ 
+     # Return two PIDs, the one for the child process we spawned and the one
+@@ -990,7 +1004,8 @@
+     my $cmd = "$exe $flags";
+ 
+     unlink($portfile); # need to see a new one
+-    my ($httppid, $pid2) = startnew($cmd, $pidfile, 15, 0);
++    my ($httppid, $pid2) =
++        startnew($cmd, $pidfile, 15, 0, $alt eq "unix" ? undef : $portfile);
+ 
+     if($httppid <= 0 || !pidexists($httppid)) {
+         # it is NOT alive
+@@ -1287,7 +1302,7 @@
+ 
+     unlink($portfile); # need to see a new one
+     my $cmd = "$perl " . shell_quote("$srcdir/ftpserver.pl") . " " . $flags;
+-    my ($ftppid, $pid2) = startnew($cmd, $pidfile, 15, 0);
++    my ($ftppid, $pid2) = startnew($cmd, $pidfile, 15, 0, $portfile);
+ 
+     if($ftppid <= 0 || !pidexists($ftppid)) {
+         # it is NOT alive
+@@ -1430,7 +1445,7 @@
+ 
+     unlink($portfile); # need to see a new one
+     my $cmd = "$perl " . shell_quote("$srcdir/tftpserver.pl") . " " . $flags;
+-    my ($tftppid, $pid2) = startnew($cmd, $pidfile, 15, 0);
++    my ($tftppid, $pid2) = startnew($cmd, $pidfile, 15, 0, $portfile);
+ 
+     if($tftppid <= 0 || !pidexists($tftppid)) {
+         # it is NOT alive
+@@ -1573,7 +1588,7 @@
+ 
+     unlink($portfile); # need to see a new one
+     my $cmd = "$perl " . shell_quote("$srcdir/rtspserver.pl") . " " . $flags;
+-    my ($rtsppid, $pid2) = startnew($cmd, $pidfile, 15, 0);
++    my ($rtsppid, $pid2) = startnew($cmd, $pidfile, 15, 0, $portfile);
+ 
+     if($rtsppid <= 0 || !pidexists($rtsppid)) {
+         # it is NOT alive
+@@ -1772,7 +1787,7 @@
+         " --config $LOGDIR/$SERVERCMD" .
+         " --logfile $logfile" .
+         " --logdir $LOGDIR";
+-    my ($sockspid, $pid2) = startnew($cmd, $pidfile, 30, 0);
++    my ($sockspid, $pid2) = startnew($cmd, $pidfile, 30, 0, $portfile);
+ 
+     if($sockspid <= 0 || !pidexists($sockspid)) {
+         # it is NOT alive
+@@ -1834,7 +1849,7 @@
+         " --logfile $logfile" .
+         " --logdir $LOGDIR" .
+         ($ipvnum == 6 ? " --ipv6" : "");
+-    my ($ldappid, $pid2) = startnew($cmd, $pidfile, 30, 0);
++    my ($ldappid, $pid2) = startnew($cmd, $pidfile, 30, 0, $portfile);
+ 
+     if($ldappid <= 0 || !pidexists($ldappid)) {
+         # it is NOT alive
+@@ -1911,7 +1926,8 @@
+             " --backend $HOSTIP" .
+             " --config $LOGDIR/$SERVERCMD";
+     }
+-    my ($sockspid, $pid2) = startnew($cmd, $pidfile, 30, 0);
++    my ($sockspid, $pid2) =
++        startnew($cmd, $pidfile, 30, 0, $is_unix ? undef : $portfile);
+ 
+     if($sockspid <= 0 || !pidexists($sockspid)) {
+         # it is NOT alive
